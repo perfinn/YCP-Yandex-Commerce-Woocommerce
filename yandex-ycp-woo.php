@@ -3,7 +3,7 @@
  * Plugin Name: Perfinn YCP Checkout для Яндекса
  * Plugin URI:  https://github.com/perfinn/perfinn-ycp-checkout
  * Description: Неофициальная интеграция магазина с Яндекс Чекаутом по протоколу YCP. Все 10 эндпоинтов API v1, автосоздание заказов, лог запросов. Плагин не связан с компанией Yandex.
- * Version:     1.0.2
+ * Version:     1.0.3
  * Author:      Perfinn
  * Author URI:  https://perfinn.ru
  * Support:     info@perfinn.ru
@@ -611,15 +611,92 @@ class YCP_Yandex_Commerce_Woo
         update_option(self::OPT_LOG, $log, false);
     }
 
+    /**
+     * Самодиагностика: сайт сам вызывает свой /ycp/-endpoint с сохранённым токеном
+     * и переводит результат в человеческий вердикт.
+     */
+    private static function run_self_test(): array
+    {
+        $token = (string) get_option(self::OPT_TOKEN, '');
+        if ($token === '') {
+            return ['status' => 'error', 'title' => 'Токен не сохранён',
+                'text' => 'Вставьте «Ваш токен API» из кабинета Яндекса в поле выше и нажмите «Сохранить токен».'];
+        }
+
+        $url = home_url('/' . self::ENDPOINT . '/api/v1/warehouses');
+        $res = wp_remote_get($url, [
+            'timeout'   => 20,
+            'sslverify' => false, // self-request: самоподписанный сертификат не должен ронять тест
+            'headers'   => ['Authorization' => 'Bearer ' . $token],
+        ]);
+
+        if (is_wp_error($res)) {
+            return ['status' => 'warning', 'title' => 'Сайт не смог обратиться сам к себе',
+                'text' => 'Loopback-запрос не прошёл: ' . esc_html($res->get_error_message())
+                    . '. Это особенность хостинга и не обязательно означает проблему для Яндекса — нажмите «Проверить подключение» в кабинете Яндекса и посмотрите лог ниже.'];
+        }
+
+        $code = (int) wp_remote_retrieve_response_code($res);
+        $body = (string) wp_remote_retrieve_body($res);
+        $json = json_decode($body, true);
+
+        if ($code === 200 && is_array($json) && isset($json['warehouses'])) {
+            return ['status' => 'success', 'title' => 'Всё работает ✓',
+                'text' => 'Endpoint отвечает, токен принят, склады отдаются. Если Яндекс всё ещё пишет ошибку — проверьте, что в кабинете Яндекса указан ровно этот URL: '
+                    . esc_html(home_url('/' . self::ENDPOINT . '/')) . ' и тот же токен (сверьте последние символы).'];
+        }
+
+        if ($code === 401) {
+            $is_stripped = (strpos($body, 'did not reach PHP') !== false) || (strpos($body, 'stripped') !== false);
+            if ($is_stripped) {
+                return ['status' => 'error', 'title' => 'Хостинг вырезает заголовок Authorization',
+                    'text' => 'Токен не доходит до плагина. Добавьте в файл .htaccess в корне сайта строку:<br>'
+                        . '<code>SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1</code><br>'
+                        . 'Затем запустите самодиагностику ещё раз.'];
+            }
+            return ['status' => 'error', 'title' => 'Endpoint отвечает 401',
+                'text' => 'Либо хостинг вырезает заголовок Authorization (добавьте в .htaccess строку <code>SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1</code>), '
+                    . 'либо сохранённый токен повреждён — пересохраните его из кабинета Яндекса целиком, включая часть после символа #.'];
+        }
+
+        if ($code === 404 || (is_string($body) && stripos($body, '<html') !== false)) {
+            flush_rewrite_rules(false);
+            return ['status' => 'warning', 'title' => 'Endpoint не найден или отвечает HTML',
+                'text' => 'Похоже, не сработали правила ссылок или мешает кэширующий плагин. Я только что сбросил правила ссылок — запустите самодиагностику ещё раз. '
+                    . 'Если не поможет: зайдите в Настройки → Постоянные ссылки и нажмите «Сохранить», а в плагине кэша исключите URL /' . self::ENDPOINT . '/* из кэширования.'];
+        }
+
+        return ['status' => 'warning', 'title' => 'Неожиданный ответ HTTP ' . $code,
+            'text' => 'Тело ответа: <code>' . esc_html(mb_substr($body, 0, 200)) . '</code>. Пришлите этот текст в поддержку info@perfinn.ru.'];
+    }
+
     public static function render_page(): void
     {
         if (!current_user_can('manage_options')) wp_die(esc_html__('Access denied', 'perfinn-ycp-checkout'));
         $token = (string) get_option(self::OPT_TOKEN, '');
         $endpoint_url = home_url('/' . self::ENDPOINT . '/');
         $log = (array) get_option(self::OPT_LOG, []);
+
+        $selftest = null;
+        if (isset($_GET['selftest']) && check_admin_referer('ycpy_selftest')) {
+            $selftest = self::run_self_test();
+        }
         ?>
         <div class="wrap">
             <h1>YCP Yandex</h1>
+
+            <?php if ($selftest): ?>
+                <div class="notice notice-<?php echo esc_attr($selftest['status'] === 'success' ? 'success' : ($selftest['status'] === 'error' ? 'error' : 'warning')); ?>" style="padding:14px 16px;">
+                    <p style="font-size:15px;margin:0 0 6px;"><strong><?php echo esc_html($selftest['title']); ?></strong></p>
+                    <p style="margin:0;"><?php echo wp_kses_post($selftest['text']); ?></p>
+                </div>
+            <?php endif; ?>
+
+            <p>
+                <a href="<?php echo esc_url(wp_nonce_url(admin_url('tools.php?page=ycp-yandex&selftest=1'), 'ycpy_selftest')); ?>"
+                   class="button button-primary">Самодиагностика подключения</a>
+                <span class="description" style="margin-left:8px;">Сайт сам вызовет свой YCP-endpoint с сохранённым токеном и скажет, что не так.</span>
+            </p>
 
             <h2>Настройка</h2>
             <form method="post" action="options.php">
