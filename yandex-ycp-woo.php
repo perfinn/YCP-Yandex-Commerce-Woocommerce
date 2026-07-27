@@ -3,7 +3,7 @@
  * Plugin Name: Perfinn YCP Checkout для Яндекса
  * Plugin URI:  https://github.com/perfinn/perfinn-ycp-checkout
  * Description: Неофициальная интеграция магазина с Яндекс Чекаутом по протоколу YCP. Все 10 эндпоинтов API v1, автосоздание заказов, лог запросов. Плагин не связан с компанией Yandex.
- * Version:     1.0.1
+ * Version:     1.0.2
  * Author:      Perfinn
  * Author URI:  https://perfinn.ru
  * Support:     info@perfinn.ru
@@ -31,6 +31,14 @@ class YCP_Yandex_Commerce_Woo
         add_action('admin_init',     [__CLASS__, 'register_settings']);
         add_action('init',           [__CLASS__, 'register_endpoint']);
         add_action('parse_request',  [__CLASS__, 'handle_request'], 1);
+
+        // Декларация совместимости с HPOS (High-Performance Order Storage) —
+        // убирает предупреждение WooCommerce о несовместимости плагина.
+        add_action('before_woocommerce_init', function () {
+            if (class_exists(\Automattic\WooCommerce\Utilities\FeaturesUtil::class)) {
+                \Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility('custom_order_tables', __FILE__, true);
+            }
+        });
 
         register_activation_hook(__FILE__, function () {
             YCP_Yandex_Commerce_Woo::register_endpoint();
@@ -101,6 +109,16 @@ class YCP_Yandex_Commerce_Woo
         } elseif (!empty($_SERVER['REDIRECT_HTTP_AUTHORIZATION'])) {
             $auth_header = sanitize_text_field(wp_unslash($_SERVER['REDIRECT_HTTP_AUTHORIZATION']));
         }
+        // Многие shared-хостинги (Apache/CGI/FastCGI) вырезают Authorization из $_SERVER —
+        // пробуем получить заголовок напрямую у веб-сервера.
+        if (!$auth_header && function_exists('getallheaders')) {
+            foreach ((array) getallheaders() as $hk => $hv) {
+                if (strtolower((string) $hk) === 'authorization') {
+                    $auth_header = sanitize_text_field((string) $hv);
+                    break;
+                }
+            }
+        }
         $bearer = '';
         if (preg_match('/Bearer\s+(.+)/i', $auth_header, $m)) $bearer = trim($m[1]);
         if (!$bearer && !empty($_SERVER['HTTP_X_API_KEY'])) {
@@ -128,11 +146,19 @@ class YCP_Yandex_Commerce_Woo
         $body_log = mb_substr((string) $body_log, 0, 4000, 'UTF-8');
 
         // Лог запроса
-        self::log_entry($method, $action, $bearer ? '***' . substr($bearer, -6) : 'no-token', $body_log);
+        // В лог: маскированный токен, либо диагностика почему его нет.
+        // «no-auth-header» = заголовок Authorization вообще не дошёл до PHP —
+        // обычно его вырезает хостинг (Apache CGI/FastCGI), лечится строкой в .htaccess:
+        //   SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+        $token_diag = $bearer ? '***' . substr($bearer, -6) : ($auth_header === '' ? 'no-auth-header' : 'no-token');
+        self::log_entry($method, $action, $token_diag, $body_log);
 
         // Проверка токена (constant-time)
         if (!$bearer || !hash_equals($token, $bearer)) {
-            self::respond(401, ['error' => 'Invalid or missing Bearer token']);
+            $hint = ($auth_header === '')
+                ? ' (Authorization header did not reach PHP — likely stripped by hosting; add to .htaccess: SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1)'
+                : '';
+            self::respond(401, ['error' => 'Invalid or missing Bearer token' . $hint]);
         }
 
         // Нормализуем action — убираем префикс api/vN/
@@ -634,6 +660,14 @@ class YCP_Yandex_Commerce_Woo
             <h2>Проверка соединения вручную</h2>
             <p>После сохранения токена нажмите в Яндексе «Проверить подключение». Либо проверьте локально:</p>
             <pre style="background:#f4f4f5;padding:14px;border-radius:6px;overflow:auto;">curl -H "Authorization: Bearer <?php echo esc_html(substr($token, 0, 10) . '...'); ?>" <?php echo esc_html($endpoint_url); ?></pre>
+
+            <h2>Частые проблемы</h2>
+            <p><strong>В логе токен «no-auth-header», Яндекс пишет «не удалось подключиться».</strong><br>
+            Ваш хостинг (Apache в режиме CGI/FastCGI) вырезает заголовок <code>Authorization</code>, и токен не доходит до плагина.
+            Добавьте в файл <code>.htaccess</code> в корне сайта строку:</p>
+            <pre style="background:#f4f4f5;padding:14px;border-radius:6px;overflow:auto;">SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1</pre>
+            <p>Если сайт на nginx — убедитесь, что проксирование не режет заголовки (<code>proxy_set_header Authorization $http_authorization;</code>). После правки нажмите в Яндексе «Проверить подключение» ещё раз.</p>
+            <p><strong>Ответ на запрос — HTML вместо JSON.</strong> Отключите кэширование для URL <code>/ycp/*</code> в вашем плагине кэша (WP Super Cache, W3TC, LiteSpeed и т.п.).</p>
 
             <h2>Поддержка</h2>
             <p>По техническим вопросам, ошибкам и доработкам пишите на <a href="mailto:info@perfinn.ru">info@perfinn.ru</a>.</p>
