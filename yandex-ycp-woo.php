@@ -3,7 +3,7 @@
  * Plugin Name: Perfinn YCP Checkout для Яндекса
  * Plugin URI:  https://github.com/perfinn/perfinn-ycp-checkout
  * Description: Неофициальная интеграция магазина с Яндекс Чекаутом по протоколу YCP. Все 10 эндпоинтов API v1, автосоздание заказов, лог запросов. Плагин не связан с компанией Yandex.
- * Version:     1.0.0
+ * Version:     1.0.1
  * Author:      Perfinn
  * Author URI:  https://perfinn.ru
  * Support:     info@perfinn.ru
@@ -328,9 +328,14 @@ class YCP_Yandex_Commerce_Woo
             $session_id = 'auto-' . md5(wp_json_encode($body));
         }
 
-        // Идемпотентность: если сессия уже есть — вернём тот же номер
+        // Идемпотентность: если сессия уже есть — вернём тот же номер.
+        // Если заказ успел авто-отмениться (таймаут неоплаченных) — восстанавливаем,
+        // иначе Яндекс получит номер «мёртвого» заказа и оформление упадёт с 409.
         $existing = self::find_order_by_session($session_id);
         if ($existing) {
+            if (in_array($existing->get_status(), ['cancelled', 'failed'], true)) {
+                $existing->update_status('pending', 'YCP: сессия продолжена, заказ восстановлен из отменённых.');
+            }
             self::respond(201, ['order_number' => (string) $existing->get_id()]);
         }
 
@@ -406,8 +411,15 @@ class YCP_Yandex_Commerce_Woo
         $order = self::find_order_by_session($session_id);
         if (!$order) self::respond(404, ['error' => 'session not found']);
 
-        if ($order->get_status() === 'cancelled') {
-            self::respond(409, ['error' => 'order already cancelled']);
+        // Заказ мог авто-отмениться по таймауту неоплаченных, пока покупатель оплачивал
+        // в Яндексе. Оплата уже принята — восстанавливаем заказ, а не отвечаем 409
+        // (409 приводил к «конфликту данных» при фактически успешной оплате).
+        if (in_array($order->get_status(), ['cancelled', 'failed'], true)) {
+            $order->update_status('pending', 'YCP: заказ восстановлен из отменённых — Яндекс подтвердил оформление/оплату.');
+        }
+        // 409 оставляем только для действительно необратимого состояния
+        if ($order->get_status() === 'refunded') {
+            self::respond(409, ['error' => 'order refunded']);
         }
 
         $order->update_meta_data('_ycp_order_id', $order_id);
