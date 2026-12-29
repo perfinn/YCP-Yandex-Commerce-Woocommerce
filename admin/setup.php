@@ -9,22 +9,23 @@ final class YCP_Setup
     public static function init(string $plugin): void
     {
         add_action('admin_menu', static function () {
-            $hook = add_management_page('Настройка YCP', 'YCP Yandex Commerce', 'manage_options', self::SLUG, [self::class, 'render']);
+            $hook = add_management_page('YCP Яндекс', 'YCP Яндекс', 'manage_options', self::SLUG, [self::class, 'render']);
             add_action('load-' . $hook, static function () {
                 delete_option('ycpy_welcome');
-                wp_enqueue_style('ycpy-setup', plugins_url('setup.css', __FILE__), [], '1.0.5');
-                wp_enqueue_script('ycpy-setup', plugins_url('setup.js', __FILE__), [], '1.0.5', true);
+                wp_enqueue_style('ycpy-setup', plugins_url('setup.css', __FILE__), [], '1.0.6');
+                wp_enqueue_script('ycpy-setup', plugins_url('setup.js', __FILE__), [], '1.0.6', true);
             });
         });
         add_filter('plugin_action_links_' . plugin_basename($plugin), static function ($links) {
             if (current_user_can('manage_options')) {
+                $links[] = '<a target="_blank" rel="noopener noreferrer" href="https://t.me/NikitaWebTeamLead">Поддержка</a>';
                 array_unshift($links, '<a href="' . esc_url(self::url()) . '">Настроить YCP</a>');
             }
             return $links;
         });
         add_action('admin_notices', static function () {
             if (!current_user_can('manage_options') || !get_option('ycpy_welcome')) return;
-            echo '<div class="notice notice-info"><p><b>Perfinn YCP</b> · Подключите магазин к Яндексу за пять шагов. <a href="' .
+            echo '<div class="notice notice-info"><p><b>YCP Яндекс</b> · Подключите магазин к Яндексу за пять шагов. <a href="' .
                 esc_url(self::url(1)) . '">Открыть мастер настройки</a> &nbsp; <a href="' .
                 esc_url(wp_nonce_url(self::url() . '&later=1', 'ycpy_later')) . '">Позже</a></p></div>';
         });
@@ -173,7 +174,7 @@ final class YCP_Setup
         $placed = (int)get_option('ycpy_last_placed');
         $created = (int)get_option('ycpy_last_created');
         $verified = (int)get_option('ycpy_verified');
-        $steps = [1 => 'Магазин', 'Склад', 'Токен доступа', 'Яндекс', 'Проверка заказа'];
+        $steps = [1 => 'Магазин', 'Склад', 'Токен', 'Подключение', 'Заказ'];
         $done = [1 => $wc && $https, $wh['title'] !== '' && $wh['address'] !== '' && self::phone_ok($wh['phone']),
             $token !== '' && !$legacy, (bool)$seen, (bool)$verified];
         $count = count(array_filter($done));

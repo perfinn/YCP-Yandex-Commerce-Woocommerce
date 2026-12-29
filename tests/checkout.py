@@ -63,3 +63,26 @@ s2 = str(uuid.uuid4())
 assert call("checkout", dict(body, session_id=s2), 201) != a
 call("checkout/cancel?session_id=" + s2, method="POST")
 call("order/cancel?order_id=1", {}, 404)
+
+# Optional variable product with three visible sizes, two available and one sold out.
+parent = os.environ.get("YCP_TEST_MODEL_ID")
+if parent:
+    def basket_item(product_id):
+        return call("checkout/basket/check", {"items": [{"id": product_id, "quantity": 1}]})["items"][0]
+
+    main = basket_item(parent)
+    variants = [main] + main["variations"]
+    assert len(variants) == 3 and main["id"] != parent
+    assert main["warehouses"][0]["available_quantity"] > 0
+    assert any(v["warehouses"][0]["available_quantity"] == 0 for v in variants)
+    for variant in variants:
+        assert variant["characteristics"][0]["properties"]["value"]
+        selected = basket_item(variant["id"])
+        assert selected["id"] == variant["id"]
+        assert {v["id"] for v in selected["variations"]} == {v["id"] for v in variants} - {variant["id"]}
+    session = str(uuid.uuid4())
+    line = dict(id=parent, quantity=1, decimal_final_price=main["decimal_final_price"])
+    call("checkout", dict(session_id=session, items=[line]), 409)
+    line["id"] = main["id"]
+    call("checkout", dict(session_id=session, items=[line]), 201)
+    call("checkout/cancel", dict(session_id=session))

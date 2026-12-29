@@ -23,7 +23,10 @@
     if (create) {
         const key = create.form.elements.key;
         key.oninput = () => {
-            create.textContent = key.value.trim() ? 'Сохранить мой токен →' : 'Создать и сохранить токен →';
+            create.textContent = key.value.trim() ? 'Сохранить мой токен' : 'Создать и сохранить токен';
         };
     }
 })();
+document.getElementById('yc-open-log')?.addEventListener('click', () => {
+    document.querySelector('#yc-log details').open = true;
+});

@@ -1,11 +1,11 @@
 <?php
 /**
- * Plugin Name: Perfinn YCP Checkout для Яндекса
+ * Plugin Name: YCP Яндекс
  * Plugin URI:  https://github.com/perfinn/YCP-Yandex-Commerce-Woocommerce
  * Description: Неофициальная интеграция магазина с Яндекс Чекаутом по протоколу YCP. API v1, автосоздание заказов, лог запросов. Плагин не связан с компанией Yandex.
- * Version:     1.0.5
- * Author:      Perfinn
- * Author URI:  https://perfinn.ru
+ * Version:     1.0.6
+ * Author:      NikitaWebTeamLead
+ * Author URI:  https://t.me/NikitaWebTeamLead
  * Support:     info@perfinn.ru
  * License:     GPL-2.0+
  * License URI: https://www.gnu.org/licenses/gpl-2.0.txt
@@ -64,9 +64,9 @@ class YCP_Yandex_Commerce_Woo
         add_rewrite_tag('%ycp_yandex_action%', '([^/]+)');
 
         // Однократный flush после деплоя
-        if (get_option('ycp_yandex_rewrite_v') !== '1.0.5') {
+        if (get_option('ycp_yandex_rewrite_v') !== '1.0.6') {
             flush_rewrite_rules(false);
-            update_option('ycp_yandex_rewrite_v', '1.0.5');
+            update_option('ycp_yandex_rewrite_v', '1.0.6');
         }
     }
 
@@ -165,7 +165,7 @@ class YCP_Yandex_Commerce_Woo
                 self::respond(200, [
                     'status'  => 'ok',
                     'service' => parse_url(home_url(), PHP_URL_HOST) ?: '',
-                    'version' => '1.0.5',
+                    'version' => '1.0.6',
                     'time'    => current_time('c'),
                 ]);
 
@@ -259,34 +259,81 @@ class YCP_Yandex_Commerce_Woo
             $pid = self::resolve_product_id($id);
             $p   = $pid ? wc_get_product($pid) : null;
             if (!$p) self::respond(404, ['error' => 'unknown product']);
-            $available = self::available($p, $qty);
-            $regular = (float) $p->get_regular_price() ?: (float) $p->get_price();
-            $final   = (float) $p->get_price();
-            $img_id  = $p->get_image_id();
-            $img_url = $img_id ? wp_get_attachment_image_url($img_id, 'full') : '';
+            if (!$p->is_type(['variable', 'variation'])) {
+                $out['items'][] = self::basket_item($p, $id, $qty) + ['variations' => []];
+                continue;
+            }
 
-            // Габариты обуви по умолчанию (коробка): 32×22×13 см, 850 г
-            $w = (int) round(wc_get_dimension((float)$p->get_width(), 'mm')); if ($w <= 0) $w = 320;
-            $h = (int) round(wc_get_dimension((float)$p->get_height(), 'mm')); if ($h <= 0) $h = 130;
-            $d = (int) round(wc_get_dimension((float)$p->get_length(), 'mm')); if ($d <= 0) $d = 220;
-            $kg = (int) round(wc_get_weight((float)$p->get_weight(), 'g')); if ($kg <= 0) $kg = 850;
-
-            $out['items'][] = [
-                'id'             => $id,
-                'name'           => $p->get_name(),
-                'regular_price'  => (int) round($regular),
-                'final_price'    => (int) round($final),
-                'warehouses'     => [['id' => 'main', 'available_quantity' => $available]],
-                'decimal_regular_price' => number_format($regular, 2, '.', ''),
-                'decimal_final_price' => number_format($final, 2, '.', ''),
-                'img'            => $img_url ?: wc_placeholder_img_src(),
-                'url'            => $p->get_permalink(),
-                'dimensions'     => ['width' => $w, 'height' => $h, 'depth' => $d, 'weight' => $kg],
-                'characteristics'=> [],
-                'variations'     => [],
-            ];
+            // The feed may contain a model ID. Return an orderable variation ID
+            // and keep the same set of siblings when the buyer changes size.
+            $parent = $p->is_type('variable') ? $p : wc_get_product($p->get_parent_id());
+            if (!$parent || !$parent->is_type('variable') || $parent->get_status() !== 'publish') {
+                self::respond(404, ['error' => 'unknown product']);
+            }
+            $variants = [];
+            $selected = null;
+            foreach ($parent->get_children() as $child_id) {
+                $child = wc_get_product($child_id);
+                if (!$child || !$child->is_type('variation') || !$child->variation_is_visible()) continue;
+                $attrs = $child->get_variation_attributes(false);
+                // A wildcard variation does not identify a specific purchasable size.
+                if (in_array('', $attrs, true)) continue;
+                $chars = [];
+                foreach ($attrs as $name => $slug) {
+                    $term = taxonomy_exists($name) ? get_term_by('slug', $slug, $name) : false;
+                    $chars[] = [
+                        'display_type' => 'text',
+                        'code' => 'WC_' . strtoupper(str_replace('-', '_', sanitize_title($name))),
+                        'name' => wc_attribute_label($name, $parent),
+                        'properties' => ['value' => (string)($term ? $term->name : $slug)],
+                    ];
+                }
+                $child_key = $child->get_sku('edit') ?: (string)$child_id;
+                if ($child_id === $pid) $child_key = $id;
+                if (self::resolve_product_id((string)$child_key) !== $child_id) continue;
+                $entry = self::basket_item($child, (string)$child_key, $qty, $chars);
+                $variants[$child_id] = $entry;
+                if ($p->is_type('variable') && $selected === null && $entry['warehouses'][0]['available_quantity'] >= $qty) {
+                    $selected = $child_id;
+                }
+            }
+            if ($p->is_type('variation')) $selected = $pid;
+            $selected = $selected ?? array_key_first($variants);
+            if (!isset($variants[$selected])) self::respond(404, ['error' => 'no matching variation']);
+            $main = $variants[$selected];
+            unset($variants[$selected]);
+            $out['items'][] = $main + ['variations' => array_values($variants)];
         }
         self::respond(200, $out);
+    }
+
+    private static function basket_item($p, string $id, int $qty, array $characteristics = []): array
+    {
+        $available = self::available($p, $qty);
+        $regular = (float) $p->get_regular_price() ?: (float) $p->get_price();
+        $final   = (float) $p->get_price();
+        $img_id  = $p->get_image_id();
+        $img_url = $img_id ? wp_get_attachment_image_url($img_id, 'full') : '';
+
+        // Габариты обуви по умолчанию (коробка): 32×22×13 см, 850 г
+        $w = (int) round(wc_get_dimension((float)$p->get_width(), 'mm')); if ($w <= 0) $w = 320;
+        $h = (int) round(wc_get_dimension((float)$p->get_height(), 'mm')); if ($h <= 0) $h = 130;
+        $d = (int) round(wc_get_dimension((float)$p->get_length(), 'mm')); if ($d <= 0) $d = 220;
+        $kg = (int) round(wc_get_weight((float)$p->get_weight(), 'g')); if ($kg <= 0) $kg = 850;
+
+        return [
+            'id'             => $id,
+            'name'           => $p->get_name(),
+            'regular_price'  => (int) round($regular),
+            'final_price'    => (int) round($final),
+            'warehouses'     => [['id' => 'main', 'available_quantity' => $available]],
+            'decimal_regular_price' => number_format($regular, 2, '.', ''),
+            'decimal_final_price' => number_format($final, 2, '.', ''),
+            'img'            => $img_url ?: wc_placeholder_img_src(),
+            'url'            => $p->get_permalink(),
+            'dimensions'     => ['width' => $w, 'height' => $h, 'depth' => $d, 'weight' => $kg],
+            'characteristics'=> $characteristics,
+        ];
     }
 
     // ============================================================
@@ -392,6 +439,9 @@ class YCP_Yandex_Commerce_Woo
             $pid = self::resolve_product_id((string)$item['id']);
             $product = $pid ? wc_get_product($pid) : null;
             if (!$product) self::respond(409, ['error' => 'unknown product']);
+            if ($product->is_type('variation') && in_array('', $product->get_variation_attributes(false), true)) {
+                self::respond(409, ['error' => 'select a specific variation']);
+            }
             $requested[$pid] = ($requested[$pid] ?? 0) + $qty;
             if (self::available($product, $requested[$pid]) < $requested[$pid]) {
                 self::respond(409, ['error' => 'insufficient stock']);

@@ -1,30 +1,25 @@
 <?php defined('ABSPATH') || exit; ?>
 <div class="wrap yc">
-    <h1 class="wp-heading-inline">Perfinn <span>/</span> YCP Checkout</h1>
+    <h1 class="wp-heading-inline">YCP Яндекс</h1>
+    <span class="yc-version">1.0.6</span>
     <hr class="wp-header-end">
+    <nav aria-label="Шаги настройки">
+        <?php foreach ($steps as $n => $label): ?>
+            <a href="<?php echo esc_url(self::url($n)); ?>" <?php if ($step === $n) echo 'aria-current="step"'; ?>>
+                <span class="<?php echo $done[$n] ? 'ok' : ''; ?>"><?php echo $done[$n] ? '✓' : (int)$n; ?></span>
+                <?php echo esc_html($label); ?>
+                <?php if ($done[$n]): ?><span class="screen-reader-text"> — выполнено</span><?php endif; ?>
+            </a>
+        <?php endforeach; ?>
+    </nav>
     <div class="yc-shell">
-        <aside>
-            <div class="yc-brand"><span class="dashicons dashicons-cart"></span> Perfinn</div>
-            <div class="yc-meter">Настройка магазина <b><?php echo (int)$count; ?> из 5</b></div>
-            <progress max="5" value="<?php echo (int)$count; ?>"></progress>
-            <nav aria-label="Шаги настройки">
-                <?php foreach ($steps as $n => $label): ?>
-                    <a href="<?php echo esc_url(self::url($n)); ?>" <?php if ($step === $n) echo 'aria-current="step"'; ?>>
-                        <span class="<?php echo $done[$n] ? 'ok' : ''; ?>"><?php echo $done[$n] ? '✓' : (int)$n; ?></span>
-                        <?php echo esc_html($label); ?>
-                    </a>
-                <?php endforeach; ?>
-            </nav>
-            <a class="yc-help" href="#yc-support">Нужна помощь?</a>
-        </aside>
         <section class="yc-panel">
-            <div class="yc-kicker">Шаг <?php echo (int)$step; ?> из 5 &nbsp; / &nbsp; <?php echo esc_html($steps[$step]); ?></div>
             <?php if ($flash): ?>
                 <div role="status" class="yc-note <?php echo esc_attr($flash['status'] === 'error' ? 'warning' : $flash['status']); ?>"><?php echo wp_kses_post($flash['message']); ?></div>
             <?php endif; ?>
             <?php if ($step === 1): ?>
-                <h2>Подключим магазин к Яндексу</h2>
-                <p>Покупатель оформит заказ в Яндексе, а вы увидите его в WooCommerce. Мастер сохраняет настройки после каждого шага. Вернуться можно через «Инструменты → YCP Yandex Commerce».</p>
+                <h2>Проверка магазина</h2>
+                <p>Для приёма заказов из Яндекса нужны WooCommerce и HTTPS. Проверьте настройки перед подключением.</p>
                 <div class="yc-list">
                 <?php foreach ([
                     [$wc, 'WooCommerce', $wc ? 'Плагин активен' : 'Установите и активируйте WooCommerce в разделе «Плагины».', admin_url('plugins.php')],
@@ -39,11 +34,11 @@
                 </div>
                 <p class="yc-note">Подготовьте адрес и телефон склада, доступ к кабинету Яндекс Товаров и товар из вашего фида для проверки.</p>
                 <div class="yc-actions">
-                    <a class="yc-btn" href="<?php echo esc_url(self::url(2)); ?>">Заполнить склад →</a>
+                    <a class="yc-btn" href="<?php echo esc_url(self::url(2)); ?>">Заполнить склад</a>
                     <a href="<?php echo esc_url(self::url(1)); ?>">Проверить ещё раз</a>
                 </div>
             <?php elseif ($step === 2): ?>
-                <h2>Откуда отправляете заказы?</h2>
+                <h2>Склад отгрузки</h2>
                 <p>Яндекс получит эти данные при проверке подключения. Плагин передаёт один склад.</p>
                 <?php self::form('warehouse'); ?>
                 <?php foreach (['title' => ['Название склада', 'Основной склад'], 'address' => ['Полный адрес', 'Город, улица, дом, строение'], 'phone' => ['Телефон', '+7 000 000-00-00'], 'description' => ['Описание · необязательно', 'Часы работы, вход или ориентир']] as $name => [$label, $hint]): ?>
@@ -53,7 +48,7 @@
                 <?php endforeach; ?>
                     <label><input type="checkbox" name="self_pickup" value="1" <?php checked($wh['self_pickup'], '1'); ?>> Покупатели могут забрать заказ со склада</label>
                     <?php if ($seen || $verified): ?><p class="yc-note">После изменения данных нужно повторить проверку подключения и заказа.</p><?php endif; ?>
-                    <div class="yc-actions"><button class="yc-btn">Сохранить и продолжить →</button></div>
+                    <div class="yc-actions"><button class="yc-btn">Сохранить и продолжить</button></div>
                 </form>
             <?php elseif ($step === 3): ?>
                 <h2><?php echo $token ? 'Токен магазина сохранён' : 'Создайте токен магазина'; ?></h2>
@@ -64,7 +59,7 @@
                 </div>
                 <?php if ($token): ?>
                     <p>Если подключение уже работает, оставьте текущий ключ.</p>
-                    <a class="yc-btn" href="<?php echo esc_url(self::url(4)); ?>">Перейти к подключению →</a>
+                    <a class="yc-btn" href="<?php echo esc_url(self::url(4)); ?>">Перейти к подключению</a>
                     <details><summary>Заменить токен магазина</summary>
                     <p>После замены запросы со старым ключом перестанут проходить. Сразу обновите ключ в Яндексе.</p>
                 <?php endif; ?>
@@ -74,16 +69,16 @@
                         <label class="yc-field">Существующий токен<input type="password" name="key" autocomplete="new-password" minlength="16" maxlength="256"></label>
                         <small>Оставьте поле пустым для автоматической генерации.</small>
                     </details>
-                    <button class="yc-btn" id="yc-generate">Создать и сохранить токен →</button>
+                    <button class="yc-btn" id="yc-generate">Создать и сохранить токен</button>
                 </form>
                 <?php if ($token): ?></details><?php endif; ?>
             <?php elseif ($step === 4): ?>
-                <h2>Перенесите данные в Яндекс</h2>
+                <h2>Подключение к Яндекс Товарам</h2>
                 <p>Откройте настройки интеграции YCP в кабинете Яндекс Товаров. Выберите подключение по API и заполните два поля с теми же названиями.</p>
                 <?php if (!$done[1] || !$done[2] || !$done[3]): ?>
                     <p class="yc-note warning">Завершите шаги без галочки.
                         <?php foreach ([1, 2, 3] as $previous): if (!$done[$previous]): ?>
-                            <a href="<?php echo esc_url(self::url($previous)); ?>"><?php echo esc_html($steps[$previous]); ?> →</a>
+                            <a href="<?php echo esc_url(self::url($previous)); ?>"><?php echo esc_html($steps[$previous]); ?></a>
                         <?php endif; endforeach; ?></p>
                 <?php endif; ?>
                 <?php foreach (['url' => ['URL для API', $endpoint], 'token' => ['Токен доступа', $token]] as $id => [$label, $value]): ?>
@@ -108,17 +103,17 @@
                         <button class="yc-light">Самопроверка сайта</button>
                         <small>Сайт запросит список складов у самого себя. Это не подтверждает подключение в Яндексе.</small>
                     </form>
-                    <a class="yc-btn" href="<?php echo esc_url(self::url(5)); ?>">Проверить заказ →</a>
+                    <a class="yc-btn" href="<?php echo esc_url(self::url(5)); ?>">Проверить заказ</a>
                 <?php endif; ?>
             <?php else: ?>
-                <h2><?php echo $count === 5 ? 'Настройка завершена' : 'Проверьте первый заказ'; ?></h2>
+                <h2><?php echo $count === 5 ? 'Настройка завершена' : 'Проверка заказа'; ?></h2>
                 <?php if ($verified): ?><p class="yc-note success">Вы подтвердили заказ №<?php echo (int)$verified; ?>. <?php if ($count < 5) echo 'Завершите оставшиеся шаги в меню.'; ?></p><?php endif; ?>
                 <ol>
-                    <li>Выберите товар в наличии. Его ID в фиде должен совпадать с артикулом или ID товара в WooCommerce. Для вариации используйте её собственный ID или артикул.</li>
+                    <li>Выберите товар в наличии. Его ID в фиде должен совпадать с артикулом или ID товара в WooCommerce. Для модели с размерами проверьте, что при оформлении можно выбрать нужный размер.</li>
                     <li>Оформите заказ через Яндекс в тестовой среде. В рабочем магазине возможны реальное списание денег и отправка писем.</li>
                     <li>Обновите статус и сравните номер заказа в магазине, товары, доставку и итоговую сумму.</li>
                 </ol>
-                <div class="yc-note">Если доставку рассчитывает плагин, курьер стоит 400 ₽, ПВЗ — 0 ₽. Собственный список ПВЗ пуст. Проверьте, подходят ли вам эти условия.</div>
+                <div class="yc-note">Если стоимость рассчитывает плагин, курьерская доставка стоит 400 ₽. Собственных ПВЗ в плагине нет. Проверьте условия и регионы доставки в кабинете Яндекса.</div>
                 <?php $order = $wc && $placed ? wc_get_order($placed) : false; ?>
                 <?php if ($order && $order->get_meta('_ycp_order_id')): ?>
                     <p><strong>Последний оформленный заказ</strong> · <a target="_blank" rel="noopener" href="<?php echo esc_url($order->get_edit_order_url()); ?>">№<?php echo (int)$placed; ?> ↗</a> · <?php echo wp_kses_post($order->get_formatted_order_total()); ?> · <?php echo esc_html(wc_get_order_status_name($order->get_status())); ?></p>
@@ -135,7 +130,25 @@
             <?php endif; ?>
             <?php if ($step > 1): ?><footer><a href="<?php echo esc_url(self::url($step - 1)); ?>">← Назад</a></footer><?php endif; ?>
         </section>
+        <aside>
+            <div class="yc-meter">Настройка <strong><?php echo (int)$count; ?> из 5</strong></div>
+            <progress aria-label="Выполнено шагов" max="5" value="<?php echo (int)$count; ?>"></progress>
+            <dl>
+                <dt>Сайт</dt><dd><?php echo esc_html(wp_parse_url(home_url(), PHP_URL_HOST)); ?></dd>
+                <dt>Запрос складов</dt><dd><?php echo $seen ? esc_html($seen) : 'Ожидается'; ?></dd>
+                <dt>Последний заказ YCP</dt><dd><?php echo $placed ? '№' . (int)$placed : 'Пока нет'; ?></dd>
+            </dl>
+            <a href="#yc-log" id="yc-open-log">Журнал запросов</a>
+            <h3>Поддержка</h3>
+            <a href="https://t.me/NikitaWebTeamLead" target="_blank" rel="noopener noreferrer">@NikitaWebTeamLead</a>
+            <a href="mailto:info@perfinn.ru">info@perfinn.ru</a>
+            <small>Укажите версию плагина и код ошибки. Не отправляйте токен и данные покупателей.</small>
+        </aside>
     </div>
-    <?php self::render_log($log); ?>
-    <div id="yc-support">Нужна помощь? <a href="mailto:info@perfinn.ru">info@perfinn.ru</a> · Укажите версию плагина (1.0.5), метод и код HTTP. Удалите токены и данные покупателей.</div>
+    <div id="yc-log"><?php self::render_log($log); ?></div>
+    <details class="yc-guide">
+        <summary>Почему кнопка «Купить» доступна не во всех городах?</summary>
+        <p>При ошибке <code>no_delivery_options</code> откройте «Кнопка „Купить“» в Яндекс Товарах и нажмите «Настроить». Проверьте, что склад импортирован, активен и для него включена доставка в города из отчёта. Яндекс повторяет проверку каждые 8 часов.</p>
+        <a href="https://yandex.ru/support/merchants/ru/buy-button" target="_blank" rel="noopener noreferrer">Справка Яндекса</a>
+    </details>
 </div>
