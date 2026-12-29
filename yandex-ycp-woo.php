@@ -3,7 +3,7 @@
  * Plugin Name: Perfinn YCP Checkout для Яндекса
  * Plugin URI:  https://github.com/perfinn/YCP-Yandex-Commerce-Woocommerce
  * Description: Неофициальная интеграция магазина с Яндекс Чекаутом по протоколу YCP. API v1, автосоздание заказов, лог запросов. Плагин не связан с компанией Yandex.
- * Version:     1.0.4
+ * Version:     1.0.5
  * Author:      Perfinn
  * Author URI:  https://perfinn.ru
  * Support:     info@perfinn.ru
@@ -29,8 +29,10 @@ class YCP_Yandex_Commerce_Woo
     public static function init(): void
     {
         add_action('plugins_loaded', [__CLASS__, 'load_textdomain']);
-        add_action('admin_menu',     [__CLASS__, 'menu']);
-        add_action('admin_init',     [__CLASS__, 'register_settings']);
+        if (is_admin()) {
+            require_once __DIR__ . '/admin/setup.php';
+            YCP_Setup::init(__FILE__);
+        }
         add_action('init',           [__CLASS__, 'register_endpoint']);
         add_action('parse_request',  [__CLASS__, 'handle_request'], 1);
 
@@ -43,6 +45,7 @@ class YCP_Yandex_Commerce_Woo
         });
 
         register_activation_hook(__FILE__, function () {
+            update_option('ycpy_welcome', 1, false);
             YCP_Yandex_Commerce_Woo::register_endpoint();
             flush_rewrite_rules();
         });
@@ -53,27 +56,6 @@ class YCP_Yandex_Commerce_Woo
         load_plugin_textdomain('perfinn-ycp-checkout', false, dirname(plugin_basename(__FILE__)) . '/languages');
     }
 
-    public static function menu(): void
-    {
-        add_management_page(
-            'YCP Yandex',
-            'YCP Yandex Commerce',
-            'manage_options',
-            'ycp-yandex',
-            [__CLASS__, 'render_page']
-        );
-    }
-
-    public static function register_settings(): void
-    {
-        register_setting('ycpy', self::OPT_TOKEN,        ['type' => 'string',  'sanitize_callback' => 'sanitize_text_field']);
-        register_setting('ycpy', 'ycpy_wh_title',        ['type' => 'string',  'sanitize_callback' => 'sanitize_text_field']);
-        register_setting('ycpy', 'ycpy_wh_address',      ['type' => 'string',  'sanitize_callback' => 'sanitize_text_field']);
-        register_setting('ycpy', 'ycpy_wh_phone',        ['type' => 'string',  'sanitize_callback' => 'sanitize_text_field']);
-        register_setting('ycpy', 'ycpy_wh_description',  ['type' => 'string',  'sanitize_callback' => 'sanitize_text_field']);
-        register_setting('ycpy', 'ycpy_wh_self_pickup',  ['type' => 'boolean', 'sanitize_callback' => 'rest_sanitize_boolean']);
-    }
-
     public static function register_endpoint(): void
     {
         add_rewrite_rule('^' . self::ENDPOINT . '/?$',         'index.php?ycp_yandex=1', 'top');
@@ -82,9 +64,9 @@ class YCP_Yandex_Commerce_Woo
         add_rewrite_tag('%ycp_yandex_action%', '([^/]+)');
 
         // Однократный flush после деплоя
-        if (get_option('ycp_yandex_rewrite_v') !== '1.0.4') {
+        if (get_option('ycp_yandex_rewrite_v') !== '1.0.5') {
             flush_rewrite_rules(false);
-            update_option('ycp_yandex_rewrite_v', '1.0.4');
+            update_option('ycp_yandex_rewrite_v', '1.0.5');
         }
     }
 
@@ -128,6 +110,7 @@ class YCP_Yandex_Commerce_Woo
         $action = trim($matches_path ? substr($req_path, strlen($base)) : (string)($wp->query_vars['ycp_yandex_action'] ?? ''), '/');
         $valid = $token !== '' && $bearer !== '' && hash_equals($token, $bearer);
         self::$request = [
+            'local' => isset($_GET['ycpy_local']),
             'method' => substr($method, 0, 10),
             'action' => substr($action ?: 'ping', 0, 100),
             'auth' => $valid ? 'OK' : ($token === '' ? 'not-configured' : ($bearer === '' ? 'no-auth-header' : 'mismatch')),
@@ -182,7 +165,7 @@ class YCP_Yandex_Commerce_Woo
                 self::respond(200, [
                     'status'  => 'ok',
                     'service' => parse_url(home_url(), PHP_URL_HOST) ?: '',
-                    'version' => '1.0.4',
+                    'version' => '1.0.5',
                     'time'    => current_time('c'),
                 ]);
 
@@ -243,6 +226,9 @@ class YCP_Yandex_Commerce_Woo
                 'enabled' => (bool) get_option('ycpy_wh_self_pickup', false),
             ],
         ]];
+        if (!self::$request['local'] && self::$request['method'] === 'GET') {
+            update_option('ycpy_warehouse_seen', current_time('mysql'), false);
+        }
         self::respond(200, ['warehouses' => $wh, 'total_count' => 1]);
     }
 
@@ -533,6 +519,7 @@ class YCP_Yandex_Commerce_Woo
             }
         }
         $order->save();
+        update_option('ycpy_last_placed', $order->get_id(), false);
 
         self::respond(200, ['status' => 'ok']);
     }
@@ -674,6 +661,9 @@ class YCP_Yandex_Commerce_Woo
             (self::$unlock)();
             self::$unlock = null;
         }
+        if (!self::$request['local'] && $code === 201 && isset($data['order_number'])) {
+            update_option('ycpy_last_created', (int)$data['order_number'], false);
+        }
         $log = (array)get_option(self::OPT_LOG, []);
         $log[] = self::$request + [
             'time' => current_time('Y-m-d H:i:s'),
@@ -694,7 +684,7 @@ class YCP_Yandex_Commerce_Woo
      * Самодиагностика: сайт сам вызывает свой /ycp/-endpoint с сохранённым токеном
      * и переводит результат в человеческий вердикт.
      */
-    private static function run_self_test(): array
+    public static function run_self_test(): array
     {
         $token = (string) get_option(self::OPT_TOKEN, '');
         if ($token === '') {
@@ -702,7 +692,7 @@ class YCP_Yandex_Commerce_Woo
                 'text' => 'Сгенерируйте токен магазина и сохраните настройки.'];
         }
 
-        $url = home_url('/' . self::ENDPOINT . '/api/v1/warehouses');
+        $url = home_url('/' . self::ENDPOINT . '/api/v1/warehouses?ycpy_local=1');
         if (strpos($url, 'https://') !== 0) {
             return ['status' => 'error', 'title' => 'Нужен HTTPS', 'text' => 'Включите HTTPS для безопасной передачи токена.'];
         }
@@ -752,135 +742,6 @@ class YCP_Yandex_Commerce_Woo
             'text' => 'Проверьте журнал запросов и доступность API по HTTPS без перенаправлений.'];
     }
 
-    public static function render_page(): void
-    {
-        if (!current_user_can('manage_options')) wp_die(esc_html__('Access denied', 'perfinn-ycp-checkout'));
-        $token = (string) get_option(self::OPT_TOKEN, '');
-        $endpoint_url = home_url('/' . self::ENDPOINT);
-        $selftest = null;
-        if (isset($_GET['selftest']) && check_admin_referer('ycpy_selftest')) {
-            $selftest = self::run_self_test();
-        }
-        $log = (array)get_option(self::OPT_LOG, []);
-        ?>
-        <div class="wrap">
-            <h1>YCP Yandex</h1>
-
-            <?php if ($selftest): ?>
-                <div class="notice notice-<?php echo esc_attr($selftest['status'] === 'success' ? 'success' : ($selftest['status'] === 'error' ? 'error' : 'warning')); ?>" style="padding:14px 16px;">
-                    <p style="font-size:15px;margin:0 0 6px;"><strong><?php echo esc_html($selftest['title']); ?></strong></p>
-                    <p style="margin:0;"><?php echo wp_kses_post($selftest['text']); ?></p>
-                </div>
-            <?php endif; ?>
-
-            <p>
-                <a href="<?php echo esc_url(wp_nonce_url(admin_url('tools.php?page=ycp-yandex&selftest=1'), 'ycpy_selftest')); ?>"
-                   class="button button-primary">Самодиагностика подключения</a>
-                <span class="description" style="margin-left:8px;">Сайт сам вызовет свой YCP-endpoint с сохранённым токеном и скажет, что не так.</span>
-            </p>
-
-            <h2>Настройка</h2>
-            <form method="post" action="options.php">
-                <?php settings_fields('ycpy'); ?>
-                <table class="form-table">
-                    <tr>
-                        <th><label for="ycpy-key">Токен доступа магазина</label></th>
-                        <td>
-                            <input id="ycpy-key" type="password" autocomplete="new-password" name="<?php echo esc_attr(self::OPT_TOKEN); ?>"
-                                value="<?php echo esc_attr($token); ?>" class="regular-text" />
-                            <button type="button" class="button" id="ycpy-generate">Сгенерировать токен</button>
-                            <button type="button" class="button" id="ycpy-show">Показать</button>
-                            <button type="button" class="button" id="ycpy-copy">Копировать</button>
-                            <p id="ycpy-message" role="status"></p>
-                            <p>Сгенерируйте токен, сохраните настройки и скопируйте его в поле «Токен доступа» в Яндексе без слова Bearer.
-                            При смене токена обновите его в обоих местах.</p>
-                            <p>«Токены API» Яндекса нужны для исходящих запросов магазина. Этот модуль принимает входящие запросы и не использует API-токен Яндекса.</p>
-                            <?php if (strpos($token, 'yakit_') === 0): ?>
-                                <p style="color:#b32d2e">Похоже, здесь сохранён API-токен Яндекса. Замените его токеном магазина в обеих системах.</p>
-                            <?php endif; ?>
-                            <script>
-                            (function () {
-                                const key = document.getElementById('ycpy-key');
-                                const message = document.getElementById('ycpy-message');
-                                document.getElementById('ycpy-generate').onclick = function () {
-                                    if (key.value && !confirm('Заменить токен? После сохранения его нужно обновить в Яндексе.')) return;
-                                    key.value = Array.from(crypto.getRandomValues(new Uint8Array(32)),
-                                        b => b.toString(16).padStart(2, '0')).join('');
-                                    message.textContent = 'Новый токен ещё не сохранён. Нажмите «Сохранить настройки».';
-                                };
-                                document.getElementById('ycpy-show').onclick = function () {
-                                    key.type = key.type === 'password' ? 'text' : 'password';
-                                    this.textContent = key.type === 'password' ? 'Показать' : 'Скрыть';
-                                };
-                                document.getElementById('ycpy-copy').onclick = async function () {
-                                    if (!key.value) return;
-                                    try {
-                                        await navigator.clipboard.writeText(key.value);
-                                        message.textContent = key.value === key.defaultValue ? 'Скопировано.' : 'Скопировано. Сохраните настройки.';
-                                    } catch (_) {
-                                        message.textContent = 'Нажмите «Показать» и скопируйте токен вручную.';
-                                    }
-                                };
-                            })();
-                            </script>
-                        </td>
-                    </tr>
-                    <tr>
-                        <th>URL для Яндекса</th>
-                        <td>
-                            <code style="font-size:14px;background:#fef2f2;padding:8px 12px;display:inline-block;border-radius:4px;">
-                                <?php echo esc_html($endpoint_url); ?>
-                            </code>
-                            <p class="description">Этот URL вставьте в поле «URL для API» в кабинете Яндекса.</p>
-                        </td>
-                    </tr>
-                </table>
-
-                <h2>Склад магазина</h2>
-                <p class="description">Эти данные отдаются Яндексу при запросе GET /api/v1/warehouses.</p>
-                <table class="form-table">
-                    <tr><th>Название склада</th><td><input type="text" name="ycpy_wh_title" value="<?php echo esc_attr(get_option('ycpy_wh_title', get_bloginfo('name') . ' — основной склад')); ?>" class="regular-text" style="width:680px;"/></td></tr>
-                    <tr><th>Адрес склада</th><td><input type="text" name="ycpy_wh_address" value="<?php echo esc_attr(get_option('ycpy_wh_address', '')); ?>" class="regular-text" style="width:680px;"/></td></tr>
-                    <tr><th>Телефон</th><td><input type="text" name="ycpy_wh_phone" value="<?php echo esc_attr(get_option('ycpy_wh_phone', '')); ?>" class="regular-text"/></td></tr>
-                    <tr><th>Описание</th><td><input type="text" name="ycpy_wh_description" value="<?php echo esc_attr(get_option('ycpy_wh_description', '')); ?>" class="regular-text" style="width:680px;"/></td></tr>
-                    <tr><th>Самовывоз доступен?</th><td><label><input type="checkbox" name="ycpy_wh_self_pickup" value="1" <?php checked(get_option('ycpy_wh_self_pickup'), '1'); ?>/> Покупатель может забрать заказ из этого склада</label></td></tr>
-                </table>
-                <?php submit_button('Сохранить настройки'); ?>
-            </form>
-
-            <p>При тестовом оформлении ожидаются basket/check → checkout (201) → checkout/placed (200).
-            Если видны только warehouses, проверьте активацию магазина и запуск оформления в Яндексе.</p>
-
-            <h2>Частые проблемы</h2>
-            <p><strong>В логе токен «no-auth-header», Яндекс пишет «не удалось подключиться».</strong><br>
-            Ваш хостинг (Apache в режиме CGI/FastCGI) вырезает заголовок <code>Authorization</code>, и токен не доходит до плагина.
-            Добавьте в файл <code>.htaccess</code> в корне сайта строку:</p>
-            <pre style="background:#f4f4f5;padding:14px;border-radius:6px;overflow:auto;">SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1</pre>
-            <p>Если сайт на nginx — убедитесь, что проксирование не режет заголовки (<code>proxy_set_header Authorization $http_authorization;</code>). После правки нажмите в Яндексе «Проверить подключение» ещё раз.</p>
-            <p><strong>Ответ на запрос — HTML вместо JSON.</strong> Отключите кэширование для URL <code>/ycp/*</code> в вашем плагине кэша (WP Super Cache, W3TC, LiteSpeed и т.п.).</p>
-
-            <h2>Поддержка</h2>
-            <p>По техническим вопросам, ошибкам и доработкам пишите на <a href="mailto:info@perfinn.ru">info@perfinn.ru</a>.</p>
-
-            <h2>Лог последних запросов</h2>
-            <table class="widefat striped">
-                <thead><tr><th>Время</th><th>Метод</th><th>Action</th><th>HTTP</th><th>Авторизация</th><th>Результат</th></tr></thead>
-                <tbody>
-                <?php foreach (array_slice(array_reverse($log), 0, 30) as $e): ?>
-                    <tr>
-                        <td><?php echo esc_html($e['time'] ?? '—'); ?></td>
-                        <td><?php echo esc_html($e['method'] ?? '—'); ?></td>
-                        <td><?php echo esc_html($e['action'] ?? '—'); ?></td>
-                        <td><?php echo esc_html($e['http'] ?? '—'); ?></td>
-                        <td><?php echo esc_html($e['auth'] ?? '—'); ?></td>
-                        <td><?php echo esc_html($e['result'] ?? '—'); ?></td>
-                    </tr>
-                <?php endforeach; ?>
-                </tbody>
-            </table>
-        </div>
-        <?php
-    }
 }
 
 YCP_Yandex_Commerce_Woo::init();
