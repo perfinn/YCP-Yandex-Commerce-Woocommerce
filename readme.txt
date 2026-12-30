@@ -4,7 +4,7 @@ Tags: ycp, checkout, marketplace, integration, ecommerce
 Requires at least: 5.8
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.0.6
+Stable tag: 1.0.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -86,6 +86,10 @@ Yandex Commerce Protocol — это спецификация интеграци�
 Откройте `Инструменты → YCP Яндекс → Журнал запросов`. Сверьте HTTP-коды запросов корзины, checkout и checkout/placed. Проверка складов не подтверждает создание заказа.
 
 == Changelog ==
+
+= 1.0.7 =
+* Обновлён мастер подключения. Пять шагов, статус запросов и заказов, адаптивная форма и фильтр HTTP-ошибок в журнале.
+* При сохранённом API-токене Яндекса мастер предлагает заменить его и скрывает неподходящий ключ на шаге подключения.
 
 = 1.0.6 =
 * Новое название «YCP Яндекс», навигация по шагам и контакты поддержки. Поддержка размеров в корзине.

@@ -12,8 +12,8 @@ final class YCP_Setup
             $hook = add_management_page('YCP Яндекс', 'YCP Яндекс', 'manage_options', self::SLUG, [self::class, 'render']);
             add_action('load-' . $hook, static function () {
                 delete_option('ycpy_welcome');
-                wp_enqueue_style('ycpy-setup', plugins_url('setup.css', __FILE__), [], '1.0.6');
-                wp_enqueue_script('ycpy-setup', plugins_url('setup.js', __FILE__), [], '1.0.6', true);
+                wp_enqueue_style('ycpy-setup', plugins_url('setup.css', __FILE__), [], '1.0.7');
+                wp_enqueue_script('ycpy-setup', plugins_url('setup.js', __FILE__), [], '1.0.7', true);
             });
         });
         add_filter('plugin_action_links_' . plugin_basename($plugin), static function ($links) {
@@ -146,14 +146,17 @@ final class YCP_Setup
         ];
         echo '<details class="yc-log"><summary>Журнал запросов <span>' . count($log) . '</span></summary>';
         if (!$log) echo '<p>Здесь появятся обращения к магазину. Начните с проверки подключения в Яндексе.</p>';
+        if ($log) {
+            echo '<div class="yc-filter" hidden><label><input id="yc-errors" type="checkbox"> Только ошибки HTTP</label><span id="yc-total" role="status"></span></div>';
+        }
         foreach (array_reverse($log) as $entry) {
             $code = (int)($entry['http'] ?? 0);
             $route = $entry['action'] ?? '';
             $hint = $hints[$code] ?? '';
             if ($code === 404 && strpos($route, 'basket') === false) $hint = 'Проверьте путь запроса и идентификатор заказа или сессии.';
             if ($code === 401 && ($entry['auth'] ?? '') === 'no-auth-header') $hint = 'Попросите хостинг проверить передачу заголовка Authorization в PHP.';
-            echo '<div class="yc-entry"><time>' . esc_html($entry['time'] ?? '') . '</time><code>' .
-                esc_html(($entry['method'] ?? '') . ' ' . $route) . '</code><b class="' . ($code >= 400 ? 'bad' : '') . '">' .
+            echo '<div class="yc-entry" data-code="' . $code . '"><time>' . esc_html($entry['time'] ?? '') . '</time><code>' .
+                esc_html(($entry['method'] ?? '') . ' ' . $route) . '</code><b class="' . ($code >= 400 ? 'bad' : ($code >= 200 && $code < 300 ? 'good' : '')) . '">' .
                 esc_html($code ?: '—') . '</b><span>' . esc_html((!empty($entry['local']) ? 'Самопроверка · ' : '') .
                 ($entry['result'] ?? '') . ' ' . $hint) . '</span></div>';
         }
