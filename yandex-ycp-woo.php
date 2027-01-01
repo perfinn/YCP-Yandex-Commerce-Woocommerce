@@ -1,11 +1,11 @@
 <?php
 /**
- * Plugin Name: Perfinn YCP Checkout для Яндекса
- * Plugin URI:  https://github.com/perfinn/perfinn-ycp-checkout
- * Description: Неофициальная интеграция магазина с Яндекс Чекаутом по протоколу YCP. Все 10 эндпоинтов API v1, автосоздание заказов, лог запросов. Плагин не связан с компанией Yandex.
- * Version:     1.0.3
- * Author:      Perfinn
- * Author URI:  https://perfinn.ru
+ * Plugin Name: YCP Яндекс
+ * Plugin URI:  https://github.com/perfinn/YCP-Yandex-Commerce-Woocommerce
+ * Description: Неофициальная интеграция магазина с Яндекс Чекаутом по протоколу YCP. API v1, автосоздание заказов, лог запросов. Плагин не связан с компанией Yandex.
+ * Version:     1.0.8
+ * Author:      NikitaWebTeamLead
+ * Author URI:  https://t.me/NikitaWebTeamLead
  * Support:     info@perfinn.ru
  * License:     GPL-2.0+
  * License URI: https://www.gnu.org/licenses/gpl-2.0.txt
@@ -20,6 +20,9 @@ if (!defined('ABSPATH')) exit;
 
 class YCP_Yandex_Commerce_Woo
 {
+    const VERSION = '1.0.8';
+    private static $unlock;
+    private static $request = [];
     const OPT_TOKEN = 'ycpy_token';
     const OPT_LOG   = 'ycpy_log';
     const ENDPOINT  = 'ycp';
@@ -27,8 +30,10 @@ class YCP_Yandex_Commerce_Woo
     public static function init(): void
     {
         add_action('plugins_loaded', [__CLASS__, 'load_textdomain']);
-        add_action('admin_menu',     [__CLASS__, 'menu']);
-        add_action('admin_init',     [__CLASS__, 'register_settings']);
+        if (is_admin()) {
+            require_once __DIR__ . '/admin/setup.php';
+            YCP_Setup::init(__FILE__);
+        }
         add_action('init',           [__CLASS__, 'register_endpoint']);
         add_action('parse_request',  [__CLASS__, 'handle_request'], 1);
 
@@ -41,6 +46,7 @@ class YCP_Yandex_Commerce_Woo
         });
 
         register_activation_hook(__FILE__, function () {
+            update_option('ycpy_welcome', 1, false);
             YCP_Yandex_Commerce_Woo::register_endpoint();
             flush_rewrite_rules();
         });
@@ -51,38 +57,17 @@ class YCP_Yandex_Commerce_Woo
         load_plugin_textdomain('perfinn-ycp-checkout', false, dirname(plugin_basename(__FILE__)) . '/languages');
     }
 
-    public static function menu(): void
-    {
-        add_management_page(
-            'YCP Yandex',
-            'YCP Yandex Commerce',
-            'manage_options',
-            'ycp-yandex',
-            [__CLASS__, 'render_page']
-        );
-    }
-
-    public static function register_settings(): void
-    {
-        register_setting('ycpy', self::OPT_TOKEN,        ['type' => 'string',  'sanitize_callback' => 'sanitize_text_field']);
-        register_setting('ycpy', 'ycpy_wh_title',        ['type' => 'string',  'sanitize_callback' => 'sanitize_text_field']);
-        register_setting('ycpy', 'ycpy_wh_address',      ['type' => 'string',  'sanitize_callback' => 'sanitize_text_field']);
-        register_setting('ycpy', 'ycpy_wh_phone',        ['type' => 'string',  'sanitize_callback' => 'sanitize_text_field']);
-        register_setting('ycpy', 'ycpy_wh_description',  ['type' => 'string',  'sanitize_callback' => 'sanitize_text_field']);
-        register_setting('ycpy', 'ycpy_wh_self_pickup',  ['type' => 'boolean', 'sanitize_callback' => 'rest_sanitize_boolean']);
-    }
-
     public static function register_endpoint(): void
     {
         add_rewrite_rule('^' . self::ENDPOINT . '/?$',         'index.php?ycp_yandex=1', 'top');
-        add_rewrite_rule('^' . self::ENDPOINT . '/([^/]+)/?$', 'index.php?ycp_yandex=1&ycp_yandex_action=$matches[1]', 'top');
+        add_rewrite_rule('^' . self::ENDPOINT . '/(.+?)/?$', 'index.php?ycp_yandex=1&ycp_yandex_action=$matches[1]', 'top');
         add_rewrite_tag('%ycp_yandex%',        '([0-9]+)');
         add_rewrite_tag('%ycp_yandex_action%', '([^/]+)');
 
         // Однократный flush после деплоя
-        if (get_option('ycp_yandex_rewrite_v') !== '1.0.0') {
+        if (get_option('ycp_yandex_rewrite_v') !== '1.0.6') {
             flush_rewrite_rules(false);
-            update_option('ycp_yandex_rewrite_v', '1.0.0');
+            update_option('ycp_yandex_rewrite_v', '1.0.6');
         }
     }
 
@@ -92,15 +77,10 @@ class YCP_Yandex_Commerce_Woo
         $is_ycp   = !empty($wp->query_vars['ycp_yandex']);
         $req_uri  = isset($_SERVER['REQUEST_URI']) ? sanitize_text_field(wp_unslash($_SERVER['REQUEST_URI'])) : '';
         $req_path = $req_uri ? (parse_url($req_uri, PHP_URL_PATH) ?: '') : '';
-        if (!$is_ycp) {
-            if (preg_match('~^/' . preg_quote(self::ENDPOINT, '~') . '(/|$)~', $req_path)) {
-                $is_ycp = true;
-            }
-        }
-        if (!$is_ycp) return;
-
+        $base = rtrim((string) parse_url(home_url('/' . self::ENDPOINT), PHP_URL_PATH), '/');
+        $matches_path = strpos($req_path . '/', $base . '/') === 0;
+        if (!$is_ycp && !$matches_path) return;
         $token = (string) get_option(self::OPT_TOKEN, '');
-        if (!$token) self::respond(401, ['error' => 'YCP token not configured on site']);
 
         // Bearer-токен в Authorization header (или X-API-Key как fallback)
         $auth_header = '';
@@ -120,7 +100,7 @@ class YCP_Yandex_Commerce_Woo
             }
         }
         $bearer = '';
-        if (preg_match('/Bearer\s+(.+)/i', $auth_header, $m)) $bearer = trim($m[1]);
+        if (preg_match('/^Bearer\s+(.+)$/i', $auth_header, $m)) $bearer = trim($m[1]);
         if (!$bearer && !empty($_SERVER['HTTP_X_API_KEY'])) {
             $bearer = sanitize_text_field(wp_unslash($_SERVER['HTTP_X_API_KEY']));
         }
@@ -128,43 +108,56 @@ class YCP_Yandex_Commerce_Woo
         $method = isset($_SERVER['REQUEST_METHOD'])
             ? sanitize_text_field(wp_unslash($_SERVER['REQUEST_METHOD']))
             : 'GET';
-        $action = (string)($wp->query_vars['ycp_yandex_action'] ?? '');
-        if (!$action) {
-            $action = trim(str_replace('/' . self::ENDPOINT, '', $req_path), '/');
+        $action = trim($matches_path ? substr($req_path, strlen($base)) : (string)($wp->query_vars['ycp_yandex_action'] ?? ''), '/');
+        $valid = $token !== '' && $bearer !== '' && hash_equals($token, $bearer);
+        self::$request = [
+            'local' => isset($_GET['ycpy_local']),
+            'method' => substr($method, 0, 10),
+            'action' => substr($action ?: 'ping', 0, 100),
+            'auth' => $valid ? 'OK' : ($token === '' ? 'not-configured' : ($bearer === '' ? 'no-auth-header' : 'mismatch')),
+        ];
+        if (!$valid) {
+            self::respond(401, ['error' => $bearer === '' ? 'Authorization header did not reach PHP' : 'Invalid token']);
         }
 
-        // Читаем тело запроса (Yandex YCP отправляет JSON). Жёстко ограничиваем длину,
-        // отбрасываем непечатные байты и тэги — то, что попадёт в лог и БД, гарантированно безопасно.
-        $body_raw = (string) file_get_contents('php://input');
-        if (strlen($body_raw) > 100000) {
-            $body_raw = substr($body_raw, 0, 100000);
-        }
-        $body = json_decode($body_raw, true);
-
-        // Для логирования — отдельная sanitized-копия (никогда не парсится повторно)
-        $body_log = wp_check_invalid_utf8(wp_strip_all_tags($body_raw), true);
-        $body_log = mb_substr((string) $body_log, 0, 4000, 'UTF-8');
-
-        // Лог запроса
-        // В лог: маскированный токен, либо диагностика почему его нет.
-        // «no-auth-header» = заголовок Authorization вообще не дошёл до PHP —
-        // обычно его вырезает хостинг (Apache CGI/FastCGI), лечится строкой в .htaccess:
-        //   SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
-        $token_diag = $bearer ? '***' . substr($bearer, -6) : ($auth_header === '' ? 'no-auth-header' : 'no-token');
-        self::log_entry($method, $action, $token_diag, $body_log);
-
-        // Проверка токена (constant-time)
-        if (!$bearer || !hash_equals($token, $bearer)) {
-            $hint = ($auth_header === '')
-                ? ' (Authorization header did not reach PHP — likely stripped by hosting; add to .htaccess: SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1)'
-                : '';
-            self::respond(401, ['error' => 'Invalid or missing Bearer token' . $hint]);
+        $raw = (string) file_get_contents('php://input', false, null, 0, 100001);
+        if (strlen($raw) > 100000) self::respond(413, ['error' => 'payload too large']);
+        $body = trim($raw) === '' ? [] : json_decode($raw, true);
+        if (!is_array($body)) self::respond(400, ['error' => 'invalid JSON']);
+        // YCP передаёт параметры уведомлений в URL, JSON или обоими способами.
+        foreach (['session_id', 'order_id', 'payment_method'] as $key) {
+            if (isset($_GET[$key])) {
+                $value = wp_unslash($_GET[$key]);
+                if (!is_string($value) || (isset($body[$key]) && $body[$key] !== $value)) {
+                    self::respond(400, ['error' => 'invalid or conflicting ' . $key]);
+                }
+                $body[$key] = $value;
+            }
+            if (isset($body[$key]) && (!is_string($body[$key]) || trim($body[$key]) === '')) {
+                self::respond(400, ['error' => 'invalid ' . $key]);
+            }
         }
 
         // Нормализуем action — убираем префикс api/vN/
         $norm = preg_replace('~^api/v\d+/~', '', $action);
         $method = strtoupper($method);
 
+        $writes = ['checkout', 'checkout/placed', 'checkout/cancel', 'order/cancel', 'order/delivered'];
+        if (in_array($norm, $writes, true) && $method !== 'POST') {
+            self::respond(405, ['error' => 'POST required']);
+        }
+        if (!in_array($norm, ['', 'ping', 'healthcheck', 'warehouses', 'endpoints'], true) && !function_exists('wc_get_orders')) {
+            self::respond(503, ['error' => 'WooCommerce unavailable']);
+        }
+        try {
+            self::dispatch($norm, $body);
+        } catch (\Throwable $e) {
+            self::respond(500, ['error' => 'handler failed', 'type' => get_class($e)]);
+        }
+    }
+
+    private static function dispatch(string $norm, array $body): void
+    {
         // Маршрутизация по YCP-контракту v1
         switch ($norm) {
             case '':
@@ -173,9 +166,16 @@ class YCP_Yandex_Commerce_Woo
                 self::respond(200, [
                     'status'  => 'ok',
                     'service' => parse_url(home_url(), PHP_URL_HOST) ?: '',
-                    'version' => '1.0.0',
+                    'version' => self::VERSION,
                     'time'    => current_time('c'),
                 ]);
+
+            case 'endpoints':
+                self::respond(200, array_map(static function ($route) {
+                    return '/api/v1/' . $route;
+                }, ['warehouses', 'checkout/basket/check', 'checkout/delivery/options',
+                    'checkout/delivery/pickup_points', 'checkout', 'checkout/placed',
+                    'checkout/cancel', 'order', 'order/cancel', 'order/delivered', 'endpoints']));
 
             case 'warehouses':
                 self::handle_warehouses();
@@ -208,7 +208,7 @@ class YCP_Yandex_Commerce_Woo
                 self::handle_order_delivered($body);
 
             default:
-                self::respond(404, ['error' => 'Unknown action: ' . $action]);
+                self::respond(404, ['error' => 'unknown action']);
         }
     }
 
@@ -227,60 +227,114 @@ class YCP_Yandex_Commerce_Woo
                 'enabled' => (bool) get_option('ycpy_wh_self_pickup', false),
             ],
         ]];
+        if (!self::$request['local'] && self::$request['method'] === 'GET') {
+            update_option('ycpy_warehouse_seen', current_time('mysql'), false);
+        }
         self::respond(200, ['warehouses' => $wh, 'total_count' => 1]);
     }
 
     // ============================================================
     // POST /checkout/basket/check
     // ============================================================
+    private static function available($product, int $qty): int
+    {
+        if (!$product->is_purchasable() || !$product->is_in_stock() || $product->is_type(['variable', 'grouped', 'external'])) return 0;
+        $limit = $product->is_sold_individually() ? 1 : max(1, $qty);
+        if (!$product->managing_stock() || $product->backorders_allowed()) return $limit;
+        $held = function_exists('wc_get_held_stock_quantity') ? wc_get_held_stock_quantity($product) : 0;
+        $stock = max(0, (int)$product->get_stock_quantity() - $held);
+        return $product->is_sold_individually() ? min(1, $stock) : $stock;
+    }
+
     private static function handle_basket_check($body): void
     {
         $items_in = is_array($body) && isset($body['items']) ? $body['items'] : [];
+        if (!$items_in || !is_array($items_in)) self::respond(400, ['error' => 'missing items']);
         $out = ['items' => []];
         foreach ($items_in as $item) {
-            $id  = (string)($item['id'] ?? '');
+            if (!is_scalar($item['id'] ?? null) || !is_int($item['quantity'] ?? 1) || ($item['quantity'] ?? 1) < 1) {
+                self::respond(400, ['error' => 'invalid basket item']);
+            }
+            $id  = (string)$item['id'];
             $qty = (int)($item['quantity'] ?? 1);
             $pid = self::resolve_product_id($id);
             $p   = $pid ? wc_get_product($pid) : null;
-            if (!$p) {
-                $out['items'][] = [
-                    'id'         => $id,
-                    'name'       => '',
-                    'warehouses' => [['id' => 'main', 'available_quantity' => 0]],
-                ];
+            if (!$p) self::respond(404, ['error' => 'unknown product']);
+            if (!$p->is_type(['variable', 'variation'])) {
+                $out['items'][] = self::basket_item($p, $id, $qty) + ['variations' => []];
                 continue;
             }
-            $available = $p->is_in_stock()
-                ? ($p->managing_stock() ? max(0, (int)$p->get_stock_quantity()) : max($qty, 1))
-                : 0;
-            $regular = (float) $p->get_regular_price() ?: (float) $p->get_price();
-            $final   = (float) $p->get_price();
-            $img_id  = $p->get_image_id();
-            $img_url = $img_id ? wp_get_attachment_image_url($img_id, 'full') : '';
 
-            // Габариты обуви по умолчанию (коробка): 32×22×13 см, 850 г
-            $w = (int) round((float) $p->get_width()  * 10); if ($w <= 0) $w = 320;
-            $h = (int) round((float) $p->get_height() * 10); if ($h <= 0) $h = 130;
-            $d = (int) round((float) $p->get_length() * 10); if ($d <= 0) $d = 220;
-            $kg = (int) round((float) $p->get_weight() * 1000); if ($kg <= 0) $kg = 850;
-
-            $out['items'][] = [
-                'id'             => $id,
-                'name'           => $p->get_name(),
-                'regular_price'  => (int) round($regular),
-                'final_price'    => (int) round($final),
-                'warehouses'     => [['id' => 'main', 'available_quantity' => max(1, $available)]],
-                'image'          => $img_url ?: '',
-                'url'            => get_permalink($p->get_id()),
-                'width'          => $w,
-                'height'         => $h,
-                'depth'          => $d,
-                'weight'         => $kg,
-                'characteristics'=> [],
-                'variations'     => [],
-            ];
+            // The feed may contain a model ID. Return an orderable variation ID
+            // and keep the same set of siblings when the buyer changes size.
+            $parent = $p->is_type('variable') ? $p : wc_get_product($p->get_parent_id());
+            if (!$parent || !$parent->is_type('variable') || $parent->get_status() !== 'publish') {
+                self::respond(404, ['error' => 'unknown product']);
+            }
+            $variants = [];
+            $selected = null;
+            foreach ($parent->get_children() as $child_id) {
+                $child = wc_get_product($child_id);
+                if (!$child || !$child->is_type('variation') || !$child->variation_is_visible()) continue;
+                $attrs = $child->get_variation_attributes(false);
+                // A wildcard variation does not identify a specific purchasable size.
+                if (in_array('', $attrs, true)) continue;
+                $chars = [];
+                foreach ($attrs as $name => $slug) {
+                    $term = taxonomy_exists($name) ? get_term_by('slug', $slug, $name) : false;
+                    $chars[] = [
+                        'display_type' => 'text',
+                        'code' => 'WC_' . strtoupper(str_replace('-', '_', sanitize_title($name))),
+                        'name' => wc_attribute_label($name, $parent),
+                        'properties' => ['value' => (string)($term ? $term->name : $slug)],
+                    ];
+                }
+                $child_key = $child->get_sku('edit') ?: (string)$child_id;
+                if ($child_id === $pid) $child_key = $id;
+                if (self::resolve_product_id((string)$child_key) !== $child_id) continue;
+                $entry = self::basket_item($child, (string)$child_key, $qty, $chars);
+                $variants[$child_id] = $entry;
+                if ($p->is_type('variable') && $selected === null && $entry['warehouses'][0]['available_quantity'] >= $qty) {
+                    $selected = $child_id;
+                }
+            }
+            if ($p->is_type('variation')) $selected = $pid;
+            $selected = $selected ?? array_key_first($variants);
+            if (!isset($variants[$selected])) self::respond(404, ['error' => 'no matching variation']);
+            $main = $variants[$selected];
+            unset($variants[$selected]);
+            $out['items'][] = $main + ['variations' => array_values($variants)];
         }
         self::respond(200, $out);
+    }
+
+    private static function basket_item($p, string $id, int $qty, array $characteristics = []): array
+    {
+        $available = self::available($p, $qty);
+        $regular = (float) $p->get_regular_price() ?: (float) $p->get_price();
+        $final   = (float) $p->get_price();
+        $img_id  = $p->get_image_id();
+        $img_url = $img_id ? wp_get_attachment_image_url($img_id, 'full') : '';
+
+        // Габариты обуви по умолчанию (коробка): 32×22×13 см, 850 г
+        $w = (int) round(wc_get_dimension((float)$p->get_width(), 'mm')); if ($w <= 0) $w = 320;
+        $h = (int) round(wc_get_dimension((float)$p->get_height(), 'mm')); if ($h <= 0) $h = 130;
+        $d = (int) round(wc_get_dimension((float)$p->get_length(), 'mm')); if ($d <= 0) $d = 220;
+        $kg = (int) round(wc_get_weight((float)$p->get_weight(), 'g')); if ($kg <= 0) $kg = 850;
+
+        return [
+            'id'             => $id,
+            'name'           => $p->get_name(),
+            'regular_price'  => (int) round($regular),
+            'final_price'    => (int) round($final),
+            'warehouses'     => [['id' => 'main', 'available_quantity' => $available]],
+            'decimal_regular_price' => number_format($regular, 2, '.', ''),
+            'decimal_final_price' => number_format($final, 2, '.', ''),
+            'img'            => $img_url ?: wc_placeholder_img_src(),
+            'url'            => $p->get_permalink(),
+            'dimensions'     => ['width' => $w, 'height' => $h, 'depth' => $d, 'weight' => $kg],
+            'characteristics'=> $characteristics,
+        ];
     }
 
     // ============================================================
@@ -288,7 +342,7 @@ class YCP_Yandex_Commerce_Woo
     // ============================================================
     private static function handle_delivery_options($body): void
     {
-        $method = (string)($body['delivery_method'] ?? 'courier');
+        $method = (string)($body['delivery_target']['delivery_method'] ?? $body['delivery_method'] ?? 'courier');
         $now = time();
         $tomorrow = $now + 86400;
         $day_after = $now + 86400 * 2;
@@ -299,8 +353,8 @@ class YCP_Yandex_Commerce_Woo
                 'id' => 'pickup-default',
                 'cost' => 0,
                 'delivery_date_interval' => [
-                    'date_from' => gmdate('Y-m-d', $tomorrow),
-                    'date_to'   => gmdate('Y-m-d', $day_after),
+                    'start_interval' => ['date' => gmdate('Y-m-d', $tomorrow)],
+                    'end_interval' => ['date' => gmdate('Y-m-d', $day_after)],
                     'time_zone' => 3,
                 ],
             ];
@@ -309,10 +363,8 @@ class YCP_Yandex_Commerce_Woo
                 'id' => 'courier-standard',
                 'cost' => 400,
                 'delivery_date_interval' => [
-                    'date_from' => gmdate('Y-m-d', $tomorrow),
-                    'date_to'   => gmdate('Y-m-d', $day_after),
-                    'time_from' => '10:00',
-                    'time_to'   => '22:00',
+                    'start_interval' => ['date' => gmdate('Y-m-d', $tomorrow)],
+                    'end_interval' => ['date' => gmdate('Y-m-d', $day_after)],
                     'time_zone' => 3,
                 ],
             ];
@@ -334,95 +386,135 @@ class YCP_Yandex_Commerce_Woo
     // ============================================================
     private static function handle_checkout_create($body): void
     {
-        try {
-            self::do_checkout_create($body);
-        } catch (\Throwable $e) {
-            error_log('[YCP-Yandex] checkout exception: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
-            $log = (array) get_option(self::OPT_LOG, []);
-            $log[] = ['time'=>current_time('Y-m-d H:i:s'),'method'=>'EXCEPTION','action'=>'checkout','token'=>'','ip'=>'','body'=>$e->getMessage().' @ '.$e->getFile().':'.$e->getLine()];
-            update_option(self::OPT_LOG, array_slice($log,-100), false);
-            self::respond(500, ['error' => 'checkout failed: ' . $e->getMessage()]);
+        if (empty($body['session_id']) || empty($body['items']) || !is_array($body['items'])) {
+            self::respond(400, ['error' => 'missing session_id or items']);
         }
+        $session_id = $body['session_id'];
+        // Не создаём два заказа при параллельных повторах одной сессии.
+        global $wpdb;
+        $lock = 'ycpy_lock_' . hash('sha256', $session_id);
+        $lease = (time() + 120) . ':' . wp_generate_uuid4();
+        // Уникальный индекс option_name исключает гонку. После сбоя запись устареет.
+        $wpdb->query($wpdb->prepare(
+            "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value < %s",
+            $lock, (string)time()
+        ));
+        if (1 !== $wpdb->query($wpdb->prepare(
+            "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
+            $lock, $lease
+        ))) {
+            self::respond(503, ['error' => 'session busy']);
+        }
+        $release = static function () use ($wpdb, $lock, $lease) {
+            $wpdb->query($wpdb->prepare(
+                "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $lock, $lease
+            ));
+        };
+        self::$unlock = $release;
+        try {
+            $number = self::create_or_find($body, $session_id);
+        } finally {
+            self::$unlock = null;
+            $release();
+        }
+        self::respond(201, ['order_number' => (string)$number]);
     }
 
-    private static function do_checkout_create($body): void
+    private static function create_or_find(array $body, string $session_id)
     {
-        // session_id может прийти как session_id или приниматься без него — fallback на uuid
-        $session_id = (string)($body['session_id'] ?? '');
-        if (!$session_id) {
-            // Если Яндекс не прислал — генерируем по контенту тела (идемпотентность)
-            $session_id = 'auto-' . md5(wp_json_encode($body));
-        }
-
-        // Идемпотентность: если сессия уже есть — вернём тот же номер.
-        // Если заказ успел авто-отмениться (таймаут неоплаченных) — восстанавливаем,
-        // иначе Яндекс получит номер «мёртвого» заказа и оформление упадёт с 409.
         $existing = self::find_order_by_session($session_id);
         if ($existing) {
-            if (in_array($existing->get_status(), ['cancelled', 'failed'], true)) {
-                $existing->update_status('pending', 'YCP: сессия продолжена, заказ восстановлен из отменённых.');
+            if (in_array($existing->get_status(), ['cancelled', 'failed', 'refunded'], true)) {
+                self::respond(409, ['error' => 'closed session', 'checkout_canceled' => true]);
             }
-            self::respond(201, ['order_number' => (string) $existing->get_id()]);
+            return $existing->get_id();
         }
 
-        // Создаём в draft-статусе, чтобы письмо «Новый заказ» НЕ ушло пустым
-        $wc_order = wc_create_order(['status' => 'checkout-draft']);
+        $lines = [];
+        $requested = [];
+        foreach ($body['items'] as $item) {
+            $qty = $item['quantity'] ?? null;
+            if (!is_int($qty) || $qty < 1 || !is_scalar($item['id'] ?? null)) {
+                self::respond(400, ['error' => 'invalid item']);
+            }
+            $pid = self::resolve_product_id((string)$item['id']);
+            $product = $pid ? wc_get_product($pid) : null;
+            if (!$product) self::respond(409, ['error' => 'unknown product']);
+            if ($product->is_type('variation') && in_array('', $product->get_variation_attributes(false), true)) {
+                self::respond(409, ['error' => 'select a specific variation']);
+            }
+            $requested[$pid] = ($requested[$pid] ?? 0) + $qty;
+            if (self::available($product, $requested[$pid]) < $requested[$pid]) {
+                self::respond(409, ['error' => 'insufficient stock']);
+            }
+            $price = $item['decimal_final_price'] ?? $item['final_price'] ?? null;
+            if (!is_numeric($price) || round((float)$price, 2) !== round((float)$product->get_price(), 2)) {
+                self::respond(409, ['error' => 'price changed']);
+            }
+            $lines[] = [$product, $qty];
+        }
+        $shipping = $body['delivery']['price'] ?? 0;
+        if (!is_numeric($shipping) || $shipping < 0) self::respond(400, ['error' => 'invalid delivery price']);
+        $wc_order = wc_create_order(['status' => 'checkout-draft', 'created_via' => 'ycp']);
         if (is_wp_error($wc_order)) self::respond(500, ['error' => 'cannot create order']);
-
-        // Товары
-        foreach (($body['items'] ?? []) as $item) {
-            $pid = self::resolve_product_id((string)($item['id'] ?? ''));
-            $p   = $pid ? wc_get_product($pid) : null;
-            if (!$p) continue;
-            $qty = (int)($item['quantity'] ?? 1);
-            $wc_item_id = $wc_order->add_product($p, $qty);
-            // Зафиксируем цены, присланные Яндексом
-            if ($wc_item_id && isset($item['final_price'])) {
-                $wc_item = $wc_order->get_item($wc_item_id);
-                if ($wc_item) {
-                    $wc_item->set_subtotal((float)$item['regular_price'] * $qty);
-                    $wc_item->set_total((float)$item['final_price'] * $qty);
-                    $wc_item->save();
-                }
+        try {
+            foreach ($lines as [$product, $qty]) {
+                if (!$wc_order->add_product($product, $qty)) throw new \RuntimeException('add product');
             }
+            if ($shipping > 0) {
+                $line = new \WC_Order_Item_Shipping();
+                $line->set_method_id('ycp');
+                $line->set_method_title(sanitize_text_field($body['delivery']['service_display_name'] ?? 'YCP'));
+                $line->set_total($shipping);
+                $wc_order->add_item($line);
+            }
+
+            // Покупатель
+            $cust = $body['customer'] ?? [];
+            $name = trim((string)($cust['full_name'] ?? $cust['name'] ?? ''));
+            $parts = explode(' ', $name, 2);
+            $wc_order->set_shipping_first_name($parts[0] ?? '');
+            $wc_order->set_shipping_last_name($parts[1] ?? '');
+            $wc_order->set_billing_first_name($parts[0] ?? '');
+            $wc_order->set_billing_last_name($parts[1] ?? '');
+            $wc_order->set_billing_email((string)($cust['email'] ?? ''));
+            $wc_order->set_billing_phone((string)($cust['phone'] ?? ''));
+
+            // Доставка
+            $delivery = $body['delivery'] ?? [];
+            $addr     = $delivery['address'] ?? [];
+            if ($addr) {
+                $wc_order->set_billing_city((string)($addr['locality'] ?? ''));
+                $wc_order->set_billing_address_1((string)($addr['address'] ?? ''));
+                $wc_order->set_shipping_city((string)($addr['locality'] ?? ''));
+                $wc_order->set_shipping_address_1((string)($addr['address'] ?? ''));
+            }
+            $wc_order->set_billing_country('RU');
+            $wc_order->set_shipping_country('RU');
+
+            $wc_order->set_payment_method('ycp');
+            $wc_order->set_payment_method_title('Яндекс (YCP)');
+
+            $wc_order->update_meta_data('_ycp_session_id', $session_id);
+            $wc_order->update_meta_data('_ycp_warehouse_id', (string)($body['warehouse_id'] ?? 'main'));
+            $wc_order->update_meta_data('_ycp_delivery_method', (string)($delivery['delivery_method'] ?? ''));
+            $wc_order->update_meta_data('_ycp_delivery', wp_json_encode($delivery, JSON_UNESCAPED_UNICODE));
+
+            $wc_order->calculate_totals();
+            $wc_order->save();
+            wc_reserve_stock_for_order($wc_order);
+        } catch (\Throwable $e) {
+            wc_release_stock_for_order($wc_order);
+            $wc_order->delete(true);
+            if ($e instanceof \Automattic\WooCommerce\Checkout\Helpers\ReserveStockException) {
+                self::respond(409, ['error' => 'stock reservation failed']);
+            }
+            throw $e;
         }
-
-        // Покупатель
-        $cust = $body['customer'] ?? [];
-        $name = trim((string)($cust['full_name'] ?? $cust['name'] ?? ''));
-        $parts = explode(' ', $name, 2);
-        $wc_order->set_billing_first_name($parts[0] ?? '');
-        $wc_order->set_billing_last_name($parts[1] ?? '');
-        $wc_order->set_billing_email((string)($cust['email'] ?? ''));
-        $wc_order->set_billing_phone((string)($cust['phone'] ?? ''));
-
-        // Доставка
-        $delivery = $body['delivery'] ?? [];
-        $addr     = $delivery['address'] ?? [];
-        if ($addr) {
-            $wc_order->set_billing_city((string)($addr['locality'] ?? ''));
-            $wc_order->set_billing_address_1((string)($addr['address'] ?? ''));
-            $wc_order->set_shipping_city((string)($addr['locality'] ?? ''));
-            $wc_order->set_shipping_address_1((string)($addr['address'] ?? ''));
+        if (!$wc_order->update_status('pending', 'YCP: оформление заказа')) {
+            throw new \RuntimeException('pending status');
         }
-        $wc_order->set_billing_country('RU');
-        $wc_order->set_shipping_country('RU');
-
-        $wc_order->set_payment_method('ycp');
-        $wc_order->set_payment_method_title('Яндекс (YCP)');
-
-        $wc_order->update_meta_data('_ycp_session_id', $session_id);
-        $wc_order->update_meta_data('_ycp_warehouse_id', (string)($body['warehouse_id'] ?? 'main'));
-        $wc_order->update_meta_data('_ycp_delivery_method', (string)($delivery['delivery_method'] ?? ''));
-        $wc_order->update_meta_data('_ycp_raw', wp_json_encode($body, JSON_UNESCAPED_UNICODE));
-
-        $wc_order->calculate_totals();
-        $wc_order->save();
-        // Теперь, когда товары/адрес/итого на месте — переводим в pending.
-        // Это триггер для письма «Новый заказ» с КОРРЕКТНОЙ суммой.
-        $wc_order->update_status('pending', 'YCP: оформление заказа');
-
-        self::respond(201, ['order_number' => (string) $wc_order->get_id()]);
+        return $wc_order->get_id();
     }
 
     // ============================================================
@@ -432,10 +524,27 @@ class YCP_Yandex_Commerce_Woo
     {
         $session_id = (string)($body['session_id'] ?? '');
         $order_id   = (string)($body['order_id'] ?? '');
-        $pay_method = (string)($body['payment_method'] ?? 'online');
+        $pay_method = (string)($body['payment_method'] ?? '');
+        if (!$order_id || !$session_id || !in_array($pay_method, ['online', 'on_delivery'], true)) {
+            self::respond(400, ['error' => 'missing or invalid placement parameters']);
+        }
 
         $order = self::find_order_by_session($session_id);
         if (!$order) self::respond(404, ['error' => 'session not found']);
+
+        $other = self::find_order_by_ycp_id($order_id);
+        if ($other && $other->get_id() !== $order->get_id()) {
+            self::respond(409, ['error' => 'order already bound']);
+        }
+        $bound = (string)$order->get_meta('_ycp_order_id');
+        if ($bound !== '') {
+            if ($bound !== $order_id || $order->get_meta('_ycp_payment_method') !== $pay_method
+                || in_array($order->get_status(), ['cancelled', 'refunded'], true)) {
+                self::respond(409, ['error' => 'placement conflict']);
+            }
+            if ($order->has_status(['processing', 'completed'])) self::respond(200, ['status' => 'ok']);
+        }
+        if ($order->get_meta('_ycp_session_cancelled')) self::respond(409, ['error' => 'session cancelled']);
 
         // Заказ мог авто-отмениться по таймауту неоплаченных, пока покупатель оплачивал
         // в Яндексе. Оплата уже принята — восстанавливаем заказ, а не отвечаем 409
@@ -449,13 +558,19 @@ class YCP_Yandex_Commerce_Woo
         }
 
         $order->update_meta_data('_ycp_order_id', $order_id);
+        if (isset($body['order_number']) && is_scalar($body['order_number'])) {
+            $order->update_meta_data('_ycp_order_number', (string)$body['order_number']);
+        }
         $order->update_meta_data('_ycp_payment_method', $pay_method);
         if ($pay_method === 'online') {
-            $order->payment_complete(); // → processing/completed
+            if (!$order->payment_complete()) self::respond(500, ['error' => 'payment update failed']);
         } else {
-            $order->update_status('processing', 'YCP: оплата при получении');
+            if (!$order->update_status('processing', 'YCP: оплата при получении')) {
+                self::respond(500, ['error' => 'status update failed']);
+            }
         }
         $order->save();
+        update_option('ycpy_last_placed', $order->get_id(), false);
 
         self::respond(200, ['status' => 'ok']);
     }
@@ -468,7 +583,12 @@ class YCP_Yandex_Commerce_Woo
         $session_id = (string)($body['session_id'] ?? '');
         $order = self::find_order_by_session($session_id);
         if (!$order) self::respond(404, ['error' => 'session not found']);
+        if ($order->get_meta('_ycp_order_id') || $order->is_paid() || $order->has_status('refunded')) {
+            self::respond(409, ['error' => 'already placed']);
+        }
+        $order->update_meta_data('_ycp_session_cancelled', 'yes');
         $order->update_status('cancelled', 'YCP: сессия отменена');
+        wc_release_stock_for_order($order);
         self::respond(200, ['status' => 'ok']);
     }
 
@@ -517,6 +637,7 @@ class YCP_Yandex_Commerce_Woo
         $order_id = (string)($body['order_id'] ?? '');
         $order = self::find_order_by_ycp_id($order_id);
         if (!$order) self::respond(404, ['error' => 'order not found']);
+        if ($order->has_status(['refunded', 'completed'])) self::respond(409, ['error' => 'order closed']);
         $order->update_status('cancelled', 'YCP: заказ отменён Яндексом');
         self::respond(200, ['status' => 'ok']);
     }
@@ -530,7 +651,7 @@ class YCP_Yandex_Commerce_Woo
         $order_id = $get_id !== '' ? $get_id : (string)($body['order_id'] ?? '');
         $order = self::find_order_by_ycp_id($order_id);
         if (!$order) self::respond(404, ['error' => 'order not found']);
-        if ($order->get_status() === 'cancelled') {
+        if ($order->has_status(['cancelled', 'refunded'])) {
             self::respond(409, ['error' => 'order cancelled']);
         }
         $purchased = $body['purchased_items'] ?? [];
@@ -558,28 +679,28 @@ class YCP_Yandex_Commerce_Woo
 
     private static function find_order_by_session(string $session_id)
     {
-        if (!$session_id) return null;
-        $orders = wc_get_orders([
-            'limit'      => 1,
-            'status'     => 'any',
-            'meta_query' => [['key' => '_ycp_session_id', 'value' => $session_id]],
-        ]);
-        return $orders[0] ?? null;
+        return self::find_order('_ycp_session_id', $session_id);
     }
 
     private static function find_order_by_ycp_id(string $id)
     {
-        if (!$id) return null;
-        if (ctype_digit($id)) {
-            $o = wc_get_order((int)$id);
-            if ($o) return $o;
+        return self::find_order('_ycp_order_id', $id);
+    }
+
+    private static function find_order(string $key, string $value)
+    {
+        if ($value === '') return null;
+        $args = ['limit' => 1, 'type' => 'shop_order'];
+        if (is_callable([\Automattic\WooCommerce\Utilities\OrderUtil::class, 'custom_orders_table_usage_is_enabled'])
+            && \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled()) {
+            $args['meta_query'] = [['key' => $key, 'value' => $value]];
+        } else {
+            $args['meta_key'] = $key;
+            $args['meta_value'] = $value;
         }
-        $orders = wc_get_orders([
-            'limit'      => 1,
-            'status'     => 'any',
-            'meta_query' => [['key' => '_ycp_order_id', 'value' => $id]],
-        ]);
-        return $orders[0] ?? null;
+        $orders = wc_get_orders($args);
+        $order = $orders[0] ?? null;
+        return $order && (string)$order->get_meta($key) === $value ? $order : null;
     }
 
     /**
@@ -587,6 +708,20 @@ class YCP_Yandex_Commerce_Woo
      */
     private static function respond(int $code, array $data): void
     {
+        if (self::$unlock) {
+            (self::$unlock)();
+            self::$unlock = null;
+        }
+        if (!self::$request['local'] && $code === 201 && isset($data['order_number'])) {
+            update_option('ycpy_last_created', (int)$data['order_number'], false);
+        }
+        $log = (array)get_option(self::OPT_LOG, []);
+        $log[] = self::$request + [
+            'time' => current_time('Y-m-d H:i:s'),
+            'http' => $code,
+            'result' => $data['error'] ?? (isset($data['order_number']) ? 'WooCommerce #' . $data['order_number'] : 'OK'),
+        ];
+        update_option(self::OPT_LOG, array_slice($log, -100), false);
         if (!headers_sent()) {
             status_header($code);
             nocache_headers();
@@ -596,37 +731,26 @@ class YCP_Yandex_Commerce_Woo
         exit;
     }
 
-    private static function log_entry(string $method, string $action, string $token_masked, string $body): void
-    {
-        $log = (array) get_option(self::OPT_LOG, []);
-        $log[] = [
-            'time'   => current_time('Y-m-d H:i:s'),
-            'method' => $method,
-            'action' => $action ?: 'ping',
-            'token'  => $token_masked,
-            'body'   => mb_substr($body, 0, 4000, 'UTF-8'),
-            'ip'     => isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'])) : '',
-        ];
-        if (count($log) > 100) $log = array_slice($log, -100);
-        update_option(self::OPT_LOG, $log, false);
-    }
-
     /**
      * Самодиагностика: сайт сам вызывает свой /ycp/-endpoint с сохранённым токеном
      * и переводит результат в человеческий вердикт.
      */
-    private static function run_self_test(): array
+    public static function run_self_test(): array
     {
         $token = (string) get_option(self::OPT_TOKEN, '');
         if ($token === '') {
             return ['status' => 'error', 'title' => 'Токен не сохранён',
-                'text' => 'Вставьте «Ваш токен API» из кабинета Яндекса в поле выше и нажмите «Сохранить токен».'];
+                'text' => 'Сгенерируйте токен магазина и сохраните настройки.'];
         }
 
-        $url = home_url('/' . self::ENDPOINT . '/api/v1/warehouses');
+        $url = home_url('/' . self::ENDPOINT . '/api/v1/warehouses?ycpy_local=1');
+        if (strpos($url, 'https://') !== 0) {
+            return ['status' => 'error', 'title' => 'Нужен HTTPS', 'text' => 'Включите HTTPS для безопасной передачи токена.'];
+        }
         $res = wp_remote_get($url, [
             'timeout'   => 20,
-            'sslverify' => false, // self-request: самоподписанный сертификат не должен ронять тест
+            'redirection' => 0,
+            'sslverify' => true,
             'headers'   => ['Authorization' => 'Bearer ' . $token],
         ]);
 
@@ -640,10 +764,9 @@ class YCP_Yandex_Commerce_Woo
         $body = (string) wp_remote_retrieve_body($res);
         $json = json_decode($body, true);
 
-        if ($code === 200 && is_array($json) && isset($json['warehouses'])) {
-            return ['status' => 'success', 'title' => 'Всё работает ✓',
-                'text' => 'Endpoint отвечает, токен принят, склады отдаются. Если Яндекс всё ещё пишет ошибку — проверьте, что в кабинете Яндекса указан ровно этот URL: '
-                    . esc_html(home_url('/' . self::ENDPOINT . '/')) . ' и тот же токен (сверьте последние символы).'];
+        if ($code === 200 && is_array($json) && !empty($json['warehouses'][0]['id'])) {
+            return ['status' => 'success', 'title' => 'Сайт ответил на запрос складов',
+                'text' => 'Проверен только локальный запрос складов. Проверьте подключение в Яндексе и оформите тестовый заказ.'];
         }
 
         if ($code === 401) {
@@ -656,7 +779,7 @@ class YCP_Yandex_Commerce_Woo
             }
             return ['status' => 'error', 'title' => 'Endpoint отвечает 401',
                 'text' => 'Либо хостинг вырезает заголовок Authorization (добавьте в .htaccess строку <code>SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1</code>), '
-                    . 'либо сохранённый токен повреждён — пересохраните его из кабинета Яндекса целиком, включая часть после символа #.'];
+                    . 'либо токен изменился. Сверьте настройки магазина и Яндекса.'];
         }
 
         if ($code === 404 || (is_string($body) && stripos($body, '<html') !== false)) {
@@ -667,107 +790,9 @@ class YCP_Yandex_Commerce_Woo
         }
 
         return ['status' => 'warning', 'title' => 'Неожиданный ответ HTTP ' . $code,
-            'text' => 'Тело ответа: <code>' . esc_html(mb_substr($body, 0, 200)) . '</code>. Пришлите этот текст в поддержку info@perfinn.ru.'];
+            'text' => 'Проверьте журнал запросов и доступность API по HTTPS без перенаправлений.'];
     }
 
-    public static function render_page(): void
-    {
-        if (!current_user_can('manage_options')) wp_die(esc_html__('Access denied', 'perfinn-ycp-checkout'));
-        $token = (string) get_option(self::OPT_TOKEN, '');
-        $endpoint_url = home_url('/' . self::ENDPOINT . '/');
-        $log = (array) get_option(self::OPT_LOG, []);
-
-        $selftest = null;
-        if (isset($_GET['selftest']) && check_admin_referer('ycpy_selftest')) {
-            $selftest = self::run_self_test();
-        }
-        ?>
-        <div class="wrap">
-            <h1>YCP Yandex</h1>
-
-            <?php if ($selftest): ?>
-                <div class="notice notice-<?php echo esc_attr($selftest['status'] === 'success' ? 'success' : ($selftest['status'] === 'error' ? 'error' : 'warning')); ?>" style="padding:14px 16px;">
-                    <p style="font-size:15px;margin:0 0 6px;"><strong><?php echo esc_html($selftest['title']); ?></strong></p>
-                    <p style="margin:0;"><?php echo wp_kses_post($selftest['text']); ?></p>
-                </div>
-            <?php endif; ?>
-
-            <p>
-                <a href="<?php echo esc_url(wp_nonce_url(admin_url('tools.php?page=ycp-yandex&selftest=1'), 'ycpy_selftest')); ?>"
-                   class="button button-primary">Самодиагностика подключения</a>
-                <span class="description" style="margin-left:8px;">Сайт сам вызовет свой YCP-endpoint с сохранённым токеном и скажет, что не так.</span>
-            </p>
-
-            <h2>Настройка</h2>
-            <form method="post" action="options.php">
-                <?php settings_fields('ycpy'); ?>
-                <table class="form-table">
-                    <tr>
-                        <th>Bearer-токен от Яндекса</th>
-                        <td>
-                            <input type="text" name="<?php echo esc_attr(self::OPT_TOKEN); ?>"
-                                value="<?php echo esc_attr($token); ?>"
-                                class="regular-text" style="width:680px;font-family:monospace;" />
-                            <p class="description">Скопируйте «Ваш токен API» из кабинета Яндекса в это поле.</p>
-                        </td>
-                    </tr>
-                    <tr>
-                        <th>URL для Яндекса</th>
-                        <td>
-                            <code style="font-size:14px;background:#fef2f2;padding:8px 12px;display:inline-block;border-radius:4px;">
-                                <?php echo esc_html($endpoint_url); ?>
-                            </code>
-                            <p class="description">Этот URL вставьте в поле «URL для API» в кабинете Яндекса.</p>
-                        </td>
-                    </tr>
-                </table>
-
-                <h2>Склад магазина</h2>
-                <p class="description">Эти данные отдаются Яндексу при запросе GET /api/v1/warehouses.</p>
-                <table class="form-table">
-                    <tr><th>Название склада</th><td><input type="text" name="ycpy_wh_title" value="<?php echo esc_attr(get_option('ycpy_wh_title', get_bloginfo('name') . ' — основной склад')); ?>" class="regular-text" style="width:680px;"/></td></tr>
-                    <tr><th>Адрес склада</th><td><input type="text" name="ycpy_wh_address" value="<?php echo esc_attr(get_option('ycpy_wh_address', '')); ?>" class="regular-text" style="width:680px;"/></td></tr>
-                    <tr><th>Телефон</th><td><input type="text" name="ycpy_wh_phone" value="<?php echo esc_attr(get_option('ycpy_wh_phone', '')); ?>" class="regular-text"/></td></tr>
-                    <tr><th>Описание</th><td><input type="text" name="ycpy_wh_description" value="<?php echo esc_attr(get_option('ycpy_wh_description', '')); ?>" class="regular-text" style="width:680px;"/></td></tr>
-                    <tr><th>Самовывоз доступен?</th><td><label><input type="checkbox" name="ycpy_wh_self_pickup" value="1" <?php checked(get_option('ycpy_wh_self_pickup'), '1'); ?>/> Покупатель может забрать заказ из этого склада</label></td></tr>
-                </table>
-                <?php submit_button('Сохранить токен'); ?>
-            </form>
-
-            <h2>Проверка соединения вручную</h2>
-            <p>После сохранения токена нажмите в Яндексе «Проверить подключение». Либо проверьте локально:</p>
-            <pre style="background:#f4f4f5;padding:14px;border-radius:6px;overflow:auto;">curl -H "Authorization: Bearer <?php echo esc_html(substr($token, 0, 10) . '...'); ?>" <?php echo esc_html($endpoint_url); ?></pre>
-
-            <h2>Частые проблемы</h2>
-            <p><strong>В логе токен «no-auth-header», Яндекс пишет «не удалось подключиться».</strong><br>
-            Ваш хостинг (Apache в режиме CGI/FastCGI) вырезает заголовок <code>Authorization</code>, и токен не доходит до плагина.
-            Добавьте в файл <code>.htaccess</code> в корне сайта строку:</p>
-            <pre style="background:#f4f4f5;padding:14px;border-radius:6px;overflow:auto;">SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1</pre>
-            <p>Если сайт на nginx — убедитесь, что проксирование не режет заголовки (<code>proxy_set_header Authorization $http_authorization;</code>). После правки нажмите в Яндексе «Проверить подключение» ещё раз.</p>
-            <p><strong>Ответ на запрос — HTML вместо JSON.</strong> Отключите кэширование для URL <code>/ycp/*</code> в вашем плагине кэша (WP Super Cache, W3TC, LiteSpeed и т.п.).</p>
-
-            <h2>Поддержка</h2>
-            <p>По техническим вопросам, ошибкам и доработкам пишите на <a href="mailto:info@perfinn.ru">info@perfinn.ru</a>.</p>
-
-            <h2>Лог последних запросов</h2>
-            <table class="widefat striped">
-                <thead><tr><th>Время</th><th>Метод</th><th>Action</th><th>IP</th><th>Токен</th><th>Тело</th></tr></thead>
-                <tbody>
-                <?php foreach (array_slice(array_reverse($log), 0, 30) as $e): ?>
-                    <tr>
-                        <td><?php echo esc_html($e['time'] ?? '—'); ?></td>
-                        <td><?php echo esc_html($e['method'] ?? '—'); ?></td>
-                        <td><?php echo esc_html($e['action'] ?? '—'); ?></td>
-                        <td><?php echo esc_html($e['ip'] ?? '—'); ?></td>
-                        <td><?php echo esc_html($e['token'] ?? '—'); ?></td>
-                        <td><code style="font-size:11px;"><?php echo esc_html(mb_substr((string)($e['body'] ?? ''), 0, 200, 'UTF-8')); ?></code></td>
-                    </tr>
-                <?php endforeach; ?>
-                </tbody>
-            </table>
-        </div>
-        <?php
-    }
 }
 
 YCP_Yandex_Commerce_Woo::init();
