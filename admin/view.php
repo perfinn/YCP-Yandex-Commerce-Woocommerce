@@ -7,7 +7,7 @@
                 <path d="M10 15h20l1 16H9l1-16Z" stroke="white" stroke-width="2.2" stroke-linejoin="round"/>
                 <path d="M15 17v-5a5 5 0 0 1 10 0v5m-9 6 3 3 5-6" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
-            YCP Яндекс <span class="yc-version">1.0.7</span>
+            YCP Яндекс <span class="yc-version"><?php echo esc_html(YCP_Yandex_Commerce_Woo::VERSION); ?></span>
         </h1>
         <a href="#yc-log" id="yc-open-log">
             <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="3"/><path d="m6 7 3 3-3 3m5 0h3"/></svg>
@@ -15,6 +15,7 @@
         </a>
     </header>
     <hr class="wp-header-end">
+    <?php \YCPYandex\ReleaseNotice::render(); ?>
     <div class="yc-shell">
         <aside>
             <div class="yc-meter">Настройка <strong><?php echo (int)$count; ?> из 5</strong></div>

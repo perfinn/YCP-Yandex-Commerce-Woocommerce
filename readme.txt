@@ -4,7 +4,7 @@ Tags: ycp, checkout, marketplace, integration, ecommerce
 Requires at least: 5.8
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.0.7
+Stable tag: 1.0.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -87,6 +87,9 @@ Yandex Commerce Protocol — это спецификация интеграци�
 
 == Changelog ==
 
+= 1.0.8 =
+* Уведомления о новых стабильных версиях в настройках и списке плагинов.
+
 = 1.0.7 =
 * Обновлён мастер подключения. Пять шагов, статус запросов и заказов, адаптивная форма и фильтр HTTP-ошибок в журнале.
 * При сохранённом API-токене Яндекса мастер предлагает заменить его и скрывает неподходящий ключ на шаге подключения.
@@ -102,3 +105,8 @@ Yandex Commerce Protocol — это спецификация интеграци�
 
 = 1.0.0 =
 * Первый публичный релиз: все 10 эндпоинтов YCP v1, идемпотентность, HPOS-совместимость.
+
+
+== Проверка обновлений ==
+
+При открытии настроек или страницы «Плагины» администратором WordPress проверяет стабильный релиз через [GitHub API](https://api.github.com/repos/perfinn/YCP-Yandex-Commerce-Woocommerce/releases/latest). GitHub получает IP сервера и стандартные данные HTTP-запроса. Токены магазина, товары и заказы не передаются. Результат хранится 12 часов, при ошибке повтор возможен через 30 минут. Установка только вручную. [Политика GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement).

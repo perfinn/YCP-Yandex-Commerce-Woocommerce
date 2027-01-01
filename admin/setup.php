@@ -8,12 +8,14 @@ final class YCP_Setup
 
     public static function init(string $plugin): void
     {
+        require_once __DIR__ . '/ReleaseNotice.php';
+        \YCPYandex\ReleaseNotice::init();
         add_action('admin_menu', static function () {
             $hook = add_management_page('YCP Яндекс', 'YCP Яндекс', 'manage_options', self::SLUG, [self::class, 'render']);
             add_action('load-' . $hook, static function () {
                 delete_option('ycpy_welcome');
-                wp_enqueue_style('ycpy-setup', plugins_url('setup.css', __FILE__), [], '1.0.7');
-                wp_enqueue_script('ycpy-setup', plugins_url('setup.js', __FILE__), [], '1.0.7', true);
+                wp_enqueue_style('ycpy-setup', plugins_url('setup.css', __FILE__), [], YCP_Yandex_Commerce_Woo::VERSION);
+                wp_enqueue_script('ycpy-setup', plugins_url('setup.js', __FILE__), [], YCP_Yandex_Commerce_Woo::VERSION, true);
             });
         });
         add_filter('plugin_action_links_' . plugin_basename($plugin), static function ($links) {

@@ -134,3 +134,8 @@ PR'ы, issue, фичреквесты — добро пожаловать. Соз
 ---
 
 ⭐ **Полезный плагин? Поставьте звезду на GitHub!**
+
+
+## Уведомления об обновлениях
+
+При открытии настроек или страницы «Плагины» администратором WordPress проверяет стабильный релиз через [GitHub API](https://api.github.com/repos/perfinn/YCP-Yandex-Commerce-Woocommerce/releases/latest). GitHub получает IP сервера и стандартные данные HTTP-запроса. Токены магазина, товары и заказы не передаются. Результат хранится 12 часов, при ошибке повтор возможен через 30 минут. Установка только вручную. [Политика GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement).

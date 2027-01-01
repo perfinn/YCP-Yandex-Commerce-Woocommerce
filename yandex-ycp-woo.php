@@ -3,7 +3,7 @@
  * Plugin Name: YCP Яндекс
  * Plugin URI:  https://github.com/perfinn/YCP-Yandex-Commerce-Woocommerce
  * Description: Неофициальная интеграция магазина с Яндекс Чекаутом по протоколу YCP. API v1, автосоздание заказов, лог запросов. Плагин не связан с компанией Yandex.
- * Version:     1.0.7
+ * Version:     1.0.8
  * Author:      NikitaWebTeamLead
  * Author URI:  https://t.me/NikitaWebTeamLead
  * Support:     info@perfinn.ru
@@ -20,6 +20,7 @@ if (!defined('ABSPATH')) exit;
 
 class YCP_Yandex_Commerce_Woo
 {
+    const VERSION = '1.0.8';
     private static $unlock;
     private static $request = [];
     const OPT_TOKEN = 'ycpy_token';
@@ -165,7 +166,7 @@ class YCP_Yandex_Commerce_Woo
                 self::respond(200, [
                     'status'  => 'ok',
                     'service' => parse_url(home_url(), PHP_URL_HOST) ?: '',
-                    'version' => '1.0.7',
+                    'version' => self::VERSION,
                     'time'    => current_time('c'),
                 ]);
 
